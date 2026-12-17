@@ -159,8 +159,9 @@ class Bar(Widget):
     def on_click(self, ev: events.Click):
         a = self.app
         dur = a.st.get("duration")
-        if ev.y in (1, 2) and dur:
-            frac = max(0.0, min(1.0, (ev.x - 1) / max(1, self.size.width - 2)))
+        off = ev.get_content_offset(self)
+        if off and off.y in (1, 2) and dur:                  # the heatmap row and the seek bar
+            frac = max(0.0, min(1.0, off.x / max(1, self.content_size.width)))
             a.cmd("seek", frac * dur, "absolute")
 
 
@@ -632,9 +633,9 @@ class HumApp(App):
                 else:
                     handled = False
             elif key == "a" and it:
-                asyncio.create_task(self.enqueue(self.expand(it), "append")) if it.get("type") == "video" else self.add_container(it, "append")
+                asyncio.create_task(self.enqueue([it], "append")) if it.get("type") == "video" else self.add_container(it, "append")
             elif key == "n" and it:
-                asyncio.create_task(self.enqueue(self.expand(it), "next")) if it.get("type") == "video" else self.add_container(it, "next")
+                asyncio.create_task(self.enqueue([it], "next")) if it.get("type") == "video" else self.add_container(it, "next")
             elif key == "P" and lid == "results":
                 asyncio.create_task(self.enqueue(self.playable(), "replace"))
             elif key == "A" and lid == "results":
@@ -665,9 +666,6 @@ class HumApp(App):
         if handled:
             ev.stop()
             ev.prevent_default()
-
-    def expand(self, it):
-        return [it]
 
     def playable(self):
         ids = set(self.view.get("playable") or [])

@@ -113,8 +113,7 @@ class Daemon:
         await self.c.observe("playlist-pos", lambda *_: self.spawn(self.save()))
         await self.c.observe("playlist-pos", lambda *_: self.spawn(self.check_autoplay()))
         await self.c.observe("playlist-count", lambda *_: self.spawn(self.check_autoplay()))
-        if self.cfg["sponsorblock"]:
-            await self.c.observe("time-pos/full", self.on_time)
+        await self.c.observe("time-pos/full", self.on_time)
         print(f"hum daemon: mpv pid {proc.pid}, socket {sock}", flush=True)
         await asyncio.wait([asyncio.create_task(proc.wait()), asyncio.create_task(self.c.closed.wait())],
                            return_when=asyncio.FIRST_COMPLETED)
@@ -141,11 +140,12 @@ class Daemon:
         if self.vid:
             self.spawn(self.track_started(self.vid))
         self.spawn(self.notify())
+        self.update_wakelock()
 
     def on_pause(self, _, paused):
         self.paused = bool(paused)
         self.spawn(self.notify())
-        self.set_wakelock(not self.paused and self.vid is not None)
+        self.update_wakelock()
 
     def on_volume(self, _, v):
         if v is not None:
@@ -155,7 +155,7 @@ class Daemon:
     def on_idle(self, _, idle):
         if idle:
             self.vid = None
-            self.set_wakelock(False)
+            self.update_wakelock()
             self.spawn(self.notify())
 
     def on_time(self, _, t):
@@ -164,7 +164,7 @@ class Daemon:
         if abs(t - self.saved_t) >= 10:
             self.saved_t = t
             self.spawn(self.save())
-        for s in self.skips.get(self.vid) or ():
+        for s in (self.skips.get(self.vid) or ()) if self.cfg["sponsorblock"] else ():
             if s["start"] <= t < s["end"] - 1:
                 self.spawn(self.c.command("seek", s["end"], "absolute"))
                 self.spawn(self.c.command("show-text", "skipped non-music part"))
@@ -253,6 +253,9 @@ class Daemon:
             await self.c.command("show-text", f"radio: +{len(fresh)}")
 
     # -------------------------------------------------------------- android
+    def update_wakelock(self):
+        self.set_wakelock(bool(self.vid) and not self.paused)
+
     def set_wakelock(self, on):
         if not self.cfg["wake_lock"] or on == self.wakelock or not shutil.which("termux-wake-lock"):
             return

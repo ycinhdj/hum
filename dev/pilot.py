@@ -2,15 +2,6 @@
 import asyncio, sys
 from hum.tui import HumApp
 
-def dump(app):
-    # plain text of the current screen
-    from rich.console import Console
-    lines = []
-    for y in range(app.size.height):
-        strip = app.screen._compositor.render_full_update().strips if False else None
-    con = Console(width=app.size.width, record=True, file=open("/dev/null","w"), color_system=None)
-    return app.export_screenshot()
-
 async def main(w=int(sys.argv[1]) if len(sys.argv) > 1 else 52, h=int(sys.argv[2]) if len(sys.argv) > 2 else 30):
     app = HumApp()
     async with app.run_test(size=(w, h)) as pilot:
