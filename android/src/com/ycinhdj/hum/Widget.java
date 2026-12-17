@@ -344,8 +344,17 @@ public class Widget extends AppWidgetProvider {
             RemoteViews row = new RemoteViews(c.getPackageName(), R.layout.w_chrow);
             row.setTextViewText(R.id.row_num, now ? "▶" : String.valueOf(k + 1));
             row.setTextColor(R.id.row_num, now ? lit : 0x77FFFFFF);
-            row.setTextViewText(R.id.row_title, ch.optString("title"));
+            String name = ch.optString("title"), by = "";
+            int dash = name.indexOf(" - ");                // "Song - Artist" (the usual mix tracklist): two lines
+            if (dash < 0) dash = name.indexOf(" – ");
+            if (dash > 0 && dash < name.length() - 3) {
+                by = name.substring(dash + 3).trim();
+                name = name.substring(0, dash).trim();
+            }
+            row.setTextViewText(R.id.row_title, name);
             row.setTextColor(R.id.row_title, now ? lit : 0xFFFFFFFF);
+            row.setTextViewText(R.id.row_artist, by);
+            row.setViewVisibility(R.id.row_artist, by.isEmpty() ? View.GONE : View.VISIBLE);
             String at = time(ch.optDouble("start", 0));
             row.setTextViewText(R.id.row_time, at.isEmpty() ? "0:00" : at);
             row.setInt(R.id.row_loop, "setColorFilter", now && looping ? lit : 0x40FFFFFF);
@@ -355,7 +364,9 @@ public class Widget extends AppWidgetProvider {
         }
         v.setRemoteAdapter(R.id.queue, items.setViewTypeCount(2).build());
         v.setPendingIntentTemplate(R.id.queue, rowTemplate(c));
-        if (cur >= 0) v.setScrollPosition(R.id.queue, Math.max(0, cur - from - 1));
+        // Android scrolls just far enough to show the row asked for, at the bottom edge when it scrolls down:
+        // ask for the one after, so the chapter playing sits in view with the next below it
+        if (cur >= 0) v.setScrollPosition(R.id.queue, Math.min(n - 1, cur - from + 1));
     }
 
     /** One template for every list row; the row's fill-in says what it is (kind) and which (i). */
