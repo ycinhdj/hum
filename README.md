@@ -20,15 +20,18 @@ YouTube music in your terminal. Made on Termux, and it runs on any Linux box wit
   last track starts, its radio is appended, minus anything you just heard.
 - **Synced lyrics** (YouTube Music's own, then [LRCLIB](https://lrclib.net)), scrolling with the song.
 - **Most replayed**: YouTube's heatmap drawn over the seek bar; `m` jumps to the peak.
-- **Chapters**: marked on the seek bar, with their own tab (`6` or `c`): enter plays one, `l` or a tap on ⟲ loops it; `L` cycles the loop between chapter, track and off.
+- **Chapters**, for videos that have them (long mixes, albums uploaded as one video): marked on the seek bar, named
+  under it, and listed in their own tab (`6` or `c`). Jump to any chapter, or **loop one**: ⟲ cycles chapter → track
+  → off. Uploader numbering ("03 - …", "[12:34] …") is stripped from the names. The phone gets them too (see below).
 - **SponsorBlock**: skips the non-music parts of music videos (intros, talking). The lookup sends only a 4-character
   hash prefix, never the video id.
 - **Keeps playing** when you close it: playback lives in a background mpv. Quit and reopen, or drive it from the shell.
   The queue and position survive restarts, and even a phone reboot.
 - **Android**: with the small companion app (`android/`, built on the phone by `android/build.sh`), hum is a real
   Android media session. You get the system media card with the cover, a seek bar and hum's ∞ (radio autoplay) and ⟲
-  (repeat) buttons, plus lock-screen, Bluetooth headset and watch controls, and a **home-screen widget** that shows the queue. Without the app, hum falls back to a Termux:API
-  notification with buttons. It also holds a wake lock while playing, and reopens the audio output when Bluetooth or
+  (repeat) buttons, plus lock-screen, Bluetooth headset and watch controls, and a **home-screen widget** that shows the
+  queue or the chapters. Without the app, hum falls back to a Termux:API notification: a drawn card with the cover,
+  progress, heatmap and chapter ticks, and buttons. It also holds a wake lock while playing, and reopens the audio output when Bluetooth or
   headphones come and go.
 
 ## Install
@@ -58,6 +61,9 @@ hum next-up teardrop         # right after this song
 hum radio                    # radio from what is playing
 hum toggle | next | prev | stop | status | queue
 hum vol +5 | seek -10 | autoplay off
+hum chapters                 # list them (▶ playing, ⟲ looping)
+hum chapter 5 | next | prev  # jump
+hum loop chapter | track | off
 hum quit                     # stop the music and the background player
 ```
 
@@ -70,16 +76,17 @@ hum quit                     # stop the music and the background player
 | `←` `→` | seek 10 s |
 | `+` `-` | volume |
 | `/` | search (`ctrl+t` switches YouTube Music / YouTube) |
-| `tab`, `1`–`5` | search · queue · now · lyrics · history |
+| `tab`, `1`–`6` | search · queue · now · lyrics · history · chapters |
 | `enter` | play now (or open an album, artist or playlist) |
 | `n` / `a` | play next / add to the queue (works on albums and playlists too) |
 | `P` / `A` | play all / add all from the page |
 | `r` / `R` | radio from the song / autoplay radio on or off |
-| `c` · `L` · `m` | chapters tab · loop chapter or track · jump to the most replayed part |
+| `c` · `L` · `m` | chapters tab · loop: chapter → track → off · jump to the most replayed part |
+| chapters: `enter` `l` | play the chapter · loop it (again to stop); a tap on its ⟲ does the same |
 | queue: `d` `J` `K` `s` `C` | remove · move down / up · shuffle upcoming · clear |
 | `q` / `Q` | close (music keeps playing) / stop everything |
 
-The mouse works too: click tabs, rows and the seek bar.
+The mouse works too: click tabs, rows and the seek bar; click the chapter name to open the chapters.
 
 ## Android companion app
 
@@ -92,6 +99,15 @@ previous, play, next and ⟲ (repeat), as in the terminal, and a title or artist
 Long-press it, then **Settings**, to pick the background (the blurred cover, dark, or the cover's colour), its
 opacity, and whether to use the cover's colour at all. When hum isn't running, it keeps the last song; a tap on it
 opens Termux.
+
+**Chapters on the phone.** When a video has chapters, the media card shows the chapter's name, with "5/12 · the video"
+after it, and its ⟲ button cycles chapter → track → off. The widget gets a **Chapters** tab next to **Up next**:
+tap a chapter to play it, or its ⟲ to loop it. A second notification, **Chapters**, sits under the media card: a bar
+of every chapter in proportion (tap one to jump to it), the cover, and previous / loop / next chapter buttons.
+Android 13+ asks once for the permission to show it; the media card itself doesn't need it.
+
+Tip: on One UI, swiping the media card away while **playing** pauses the music; swiping it while **paused** hides
+the card. Press play (from the TUI, `hum toggle`, the widget or a headset) and it comes back.
 
 Termux can't register a media session, so `android/` holds a tiny app (plain Java, no Gradle) that can.
 The daemon serves line-JSON state on `127.0.0.1:47811` and launches the app with `am start`. The app mirrors that
