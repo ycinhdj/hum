@@ -19,10 +19,15 @@ from textual.widgets import ContentSwitcher, Footer, Input, OptionList, Static
 from textual.widgets.option_list import Option
 
 from . import art, config, daemon, mpv, paths, yt
+from .stage import Stage
 
 ICON = dict(video="♪", album="◉", artist="☻", playlist="≡", channel="▣")
 SPARK = " ▁▂▃▄▅▆▇█"
-TABS = [("browse", "search"), ("queue", "queue"), ("now", "now"), ("history", "history")]
+TABS = [("browse", "search"), ("queue", "queue"), ("now", "now"), ("lyrics", "lyrics"), ("history", "history")]
+
+
+def rgb(c):
+    return f"rgb({c[0]},{c[1]},{c[2]})"
 
 
 def fmt(t):
@@ -76,11 +81,12 @@ class SearchInput(Input):
 class Tabs(Static):
     def render_tabs(self, current):
         t = Text(no_wrap=True, overflow="crop")
-        t.append(" hum ", "bold black on magenta")
+        acc = rgb(self.app.accent)
+        t.append(" hum ", "bold black on " + acc)
         for i, (key, label) in enumerate(TABS):
             on_ = key == current
             t.append(" ")
-            t.append(f" {i + 1} {label} ", "bold reverse cyan" if on_ else "grey62")
+            t.append(f" {i + 1} {label} ", f"bold black on {acc}" if on_ else "grey62")
         self.update(t)
 
     def on_click(self, ev: events.Click):
@@ -94,56 +100,56 @@ class Tabs(Static):
 
 
 class Bar(Widget):
-    """Now playing: title line, most-replayed sparkline, seek bar (chapters + loop marked), status line."""
+    """The mini player under the lists: cover, title, most-replayed sparkline, seek bar, status line."""
 
-    DEFAULT_CSS = "Bar { height: 4; padding: 0 1; }"
+    DEFAULT_CSS = "Bar { height: 5; padding: 0 1; }"
+    THUMB = 8
+
+    def thumb_cols(self):
+        a = self.app
+        return self.THUMB if self.size.width >= 40 and a.covers.get(a.st.get("vid")) else 0
 
     def render(self):
         a = self.app
-        w = max(10, self.size.width - 2)
         st = a.st
-        out = Text(no_wrap=True, overflow="ellipsis")
+        acc = rgb(a.accent)
+        tc = self.thumb_cols()
+        w = max(10, self.content_size.width - (tc + 2 if tc else 0))
         vid = st.get("vid")
         m = a.meta.get(vid) or {}
+        lines = [Text(no_wrap=True, overflow="ellipsis") for _ in range(4)]
+        t0, t1, t2, t3 = lines
         if vid:
-            out.append("⏸ " if st.get("pause") else "▶ ", "bold magenta")
-            out.append(m.get("title") or st.get("media-title") or vid, "bold")
+            t0.append("⏸ " if st.get("pause") else "▶ ", "bold " + acc)
+            t0.append(m.get("title") or st.get("media-title") or vid, "bold")
             if m.get("sub"):
-                out.append("  " + m["sub"], "cyan")
+                t0.append("  " + m["sub"], acc)
         else:
-            out.append("  nothing playing — / to search", "grey50")
-        out.append("\n")
+            t0.append("nothing playing — / to search", "grey50")
         pos, dur = st.get("time-pos"), st.get("duration") or m.get("duration")
         frac = (pos or 0) / dur if dur else 0
         heat = a.extras.get(vid, {}).get("heatmap") if vid else None
         if heat:
-            line = Text(no_wrap=True)
             for i in range(w):
                 v = heat[min(len(heat) - 1, int(i * len(heat) / w))]
-                line.append(SPARK[min(8, int(v * 8.99))], "magenta" if i / w <= frac else "grey35")
-            out.append(line)
-        out.append("\n")
-        chap_cols = set()
-        for c in st.get("chapter-list") or []:
-            if dur and c.get("time", 0) > 0:
-                chap_cols.add(int(c["time"] / dur * w))
+                t1.append(SPARK[min(8, int(v * 8.99))], acc if i / w <= frac else "grey30")
+        chap_cols = {int(c["time"] / dur * w) for c in st.get("chapter-list") or [] if dur and c.get("time", 0) > 0}
         la, lb = st.get("ab-loop-a"), st.get("ab-loop-b")
         loop = (la, lb) if isinstance(la, (int, float)) and isinstance(lb, (int, float)) and dur else None
-        filled = int(frac * w)
+        filled = int(frac * (w - 1))
         for i in range(w):
             ch = "┃" if i in chap_cols else "━"
             in_loop = loop and loop[0] / dur * w <= i < loop[1] / dur * w
-            style = ("bold magenta" if i <= filled else "grey35") if not in_loop else ("bold yellow" if i <= filled else "yellow")
-            out.append("●" if i == filled and dur else ch, style)
-        out.append("\n")
+            style = ("bold " + acc if i <= filled else "grey30") if not in_loop else ("bold yellow" if i <= filled else "yellow")
+            t2.append("●" if i == filled and dur else ch, "bold white" if i == filled else style)
         left = f"{fmt(pos)} / {fmt(dur)}"
         chap = st.get("chapter")
         cl = st.get("chapter-list") or []
         if isinstance(chap, int) and 0 <= chap < len(cl):
             left += f"  §{chap + 1}/{len(cl)} {cl[chap].get('title', '')}"
         flags = []
-        if loop:
-            flags.append("⟲ loop")
+        if loop or st.get("loop-file") == "inf":
+            flags.append("⟲")
         if st.get("autoplay"):
             flags.append("∞ radio")
         flags.append(f"vol {int(st.get('volume') or 0)}")
@@ -151,101 +157,31 @@ class Bar(Widget):
         if cnt:
             flags.append(f"{(n if n is not None and n >= 0 else 0) + 1}/{cnt}")
         right = "  ".join(flags)
-        room = w - len(right) - 1
-        out.append(left[:room].ljust(room), "grey70")
-        out.append(" " + right, "grey62")
-        return out
+        room = max(0, w - len(right) - 1)
+        t3.append(left[:room].ljust(room), "grey70")
+        t3.append(" " + right, "grey58")
+        if tc:
+            thumb = art.render(a.covers[vid], tc, 4).split("\n")
+            for i, ln in enumerate(lines):
+                lines[i] = Text.assemble(thumb[i], "  ", ln, no_wrap=True, overflow="ellipsis")
+        return Text("\n").join(lines)
 
     def on_click(self, ev: events.Click):
         a = self.app
-        dur = a.st.get("duration")
         off = ev.get_content_offset(self)
-        if off and off.y in (1, 2) and dur:                  # the heatmap row and the seek bar
-            frac = max(0.0, min(1.0, off.x / max(1, self.content_size.width)))
-            a.cmd("seek", frac * dur, "absolute")
-
-
-class Lyrics(Widget):
-    DEFAULT_CSS = "Lyrics { height: 1fr; padding: 0 1; text-align: center; }"
-
-    def render(self):
-        a = self.app
-        vid = a.st.get("vid")
-        lyr = a.lyrics.get(vid) if vid else None
-        h, w = self.size.height, self.size.width - 2
-        t = Text(justify="center", overflow="fold")
-        if not vid:
-            return t
-        if lyr is None:
-            return Text("\n♪ looking for lyrics…", "grey50", justify="center")
-        if lyr.get("synced"):
-            lines = lyr["synced"]
-            ms = int((a.st.get("time-pos") or 0) * 1000)
-            cur = bisect.bisect_right([l[0] for l in lines], ms) - 1
-            top = max(0, cur - h // 2 + 1)
-            for i in range(top, min(len(lines), top + h - 1)):
-                style = "bold magenta" if i == cur else ("grey62" if i > cur else "grey42")
-                t.append((lines[i][1] or "♪")[: max(1, w)] + "\n", style)
-            t.append(lyr.get("source") or "", "grey35 italic")
-            return t
-        if lyr.get("plain"):
-            lines = lyr["plain"].splitlines()
-            dur = a.st.get("duration") or 1
-            off = int((a.st.get("time-pos") or 0) / dur * max(0, len(lines) - h + 2))
-            for ln in lines[off: off + h - 1]:
-                t.append(ln + "\n", "grey70")
-            t.append((lyr.get("source") or "") + " · not timed", "grey35 italic")
-            return t
-        return Text("\n" + ("instrumental" if lyr.get("instrumental") else "no lyrics found"), "grey50", justify="center")
-
-
-class Now(Widget):
-    DEFAULT_CSS = """
-    Now { layout: vertical; }
-    Now > Horizontal { height: auto; }
-    #art { width: auto; height: auto; margin: 1 1 0 1; }
-    #meta { width: 1fr; height: auto; margin: 1 1 0 1; }
-    """
-
-    def compose(self):
-        with Horizontal():
-            yield Static(id="art")
-            yield Static(id="meta")
-        yield Lyrics()
-
-    def art_size(self):
-        w, h = self.size.width, self.size.height
-        cols = max(8, min(w * 2 // 5 if w >= 70 else w // 3, (h // 2) * 2, 48))
-        return cols, cols // 2
-
-    def update_view(self):
-        a = self.app
-        vid = a.st.get("vid")
-        m = a.meta.get(vid) or {}
-        cols, rows = self.art_size()
-        f = a.covers.get(vid)
-        self.query_one("#art", Static).update(art.render(f, cols, rows) if f else art.placeholder(cols, rows))
-        t = Text()
-        if vid:
-            t.append((m.get("title") or a.st.get("media-title") or vid) + "\n", "bold")
-            if m.get("sub"):
-                t.append(m["sub"] + "\n", "cyan")
-            if m.get("album"):
-                t.append(m["album"] + "\n", "grey62")
-            ex = a.extras.get(vid) or {}
-            if ex.get("heatmap"):
-                t.append(f"\nmost replayed ≈ {fmt(peak_of(ex['heatmap']) * (a.st.get('duration') or ex.get('duration') or 0))}  (m)\n", "grey50")
-            cl = a.st.get("chapter-list") or []
-            if cl:
-                t.append(f"{len(cl)} chapters  (c)\n", "grey50")
-            if a.skips.get(vid):
-                t.append(f"SponsorBlock: {len(a.skips[vid])} non-music part(s) skipped\n", "grey50")
-            t.append(f"\nyoutu.be/{vid}", "grey35")
-        self.query_one("#meta", Static).update(t)
-        self.query_one(Lyrics).refresh()
-
-    def on_resize(self):
-        self.update_view()
+        if off is None:
+            return
+        tc = self.thumb_cols()
+        if tc and off.x < tc:
+            a.show("now")
+            return
+        x = off.x - (tc + 2 if tc else 0)
+        w = max(1, self.content_size.width - (tc + 2 if tc else 0))
+        dur = a.st.get("duration")
+        if off.y in (1, 2) and dur and x >= 0:             # the heatmap row and the seek bar
+            a.cmd("seek", max(0.0, min(1.0, x / w)) * dur, "absolute")
+        elif off.y == 0:
+            a.show("now")
 
 
 class Chapters(ModalScreen):
@@ -293,7 +229,7 @@ class HumApp(App):
     .head { height: 1; padding: 0 1; color: $text-muted; text-wrap: nowrap; text-overflow: ellipsis; }
     OptionList { height: 1fr; border: none; padding: 0 0; background: $background; text-wrap: nowrap; text-overflow: ellipsis; }
     OptionList:focus { border: none; }
-    Bar { border-top: solid magenta 40%; height: 5; }
+    Bar { border-top: solid rgb(230,80,160); height: 5; }
     """
     BINDINGS = [
         Binding("space", "toggle", "play/pause"),
@@ -303,7 +239,8 @@ class HumApp(App):
         Binding("1", "show('browse')", "search", show=False),
         Binding("2", "show('queue')", "queue", show=False),
         Binding("3", "show('now')", "now", show=False),
-        Binding("4", "show('history')", "history", show=False),
+        Binding("4", "show('lyrics')", "lyrics", show=False),
+        Binding("5", "show('history')", "history", show=False),
         Binding("tab", "cycle_tab", "tab", show=False, priority=True),
         Binding("left", "seek(-10)", "-10s", show=False),
         Binding("right", "seek(10)", "+10s", show=False),
@@ -335,6 +272,7 @@ class HumApp(App):
         self.hist_rows: list = []
         self.queue_rows: list = []
         self.dirty = set()
+        self.accent = (230, 80, 160)
 
     # ------------------------------------------------------------------ layout
     def compose(self) -> ComposeResult:
@@ -347,7 +285,8 @@ class HumApp(App):
             with Vertical(id="queue"):
                 yield Static(classes="head", id="queue-head")
                 yield OptionList(id="queue-list")
-            yield Now(id="now")
+            yield Stage("player", id="now")
+            yield Stage("lyrics", id="lyrics")
             with Vertical(id="history"):
                 yield Static("recently played · enter play · a add · n next · r radio", classes="head")
                 yield OptionList(id="history-list")
@@ -402,12 +341,13 @@ class HumApp(App):
     def tick(self):
         bar = self.query_one(Bar)
         bar.refresh()
-        if self.query_one(ContentSwitcher).current == "now":
-            self.query_one(Lyrics).refresh()
+        cur = self.query_one(ContentSwitcher).current
+        if cur in ("now", "lyrics"):
+            self.query_one(f"#{cur}", Stage).refresh()
         if "queue" in self.dirty:
             self.fill_queue()
         if "now" in self.dirty:
-            self.query_one(Now).update_view()
+            self.set_accent()
         self.dirty.clear()
 
     def track_changed(self, vid):
@@ -417,7 +357,11 @@ class HumApp(App):
     async def fetch_track_extras(self, vid):
         m = self.meta.get(vid) or {}
         async def cover():
-            self.covers[vid] = await asyncio.to_thread(art.fetch, vid, m.get("thumb"))
+            f = await asyncio.to_thread(art.fetch, vid, m.get("thumb"))
+            if f:
+                await asyncio.to_thread(art.accent, f)     # warm the caches off the UI thread
+                await asyncio.to_thread(art.backdrop, f, self.size.width, max(1, self.size.height - 2), 0.42)
+            self.covers[vid] = f
             self.dirty.add("now")
         async def lyr():
             if vid not in self.lyrics:
@@ -469,10 +413,24 @@ class HumApp(App):
         target = dict(browse="#results", queue="#queue-list", history="#history-list").get(key)
         if key == "history":
             self.fill_history()
-        if key == "now":
-            self.query_one(Now).update_view()
+        self.query_one(Bar).display = key not in ("now", "lyrics")
         if target:
             self.query_one(target).focus()
+
+    def set_accent(self):
+        f = self.covers.get(self.st.get("vid"))
+        acc = art.accent(f) if f else (230, 80, 160)
+        if acc != self.accent:
+            self.accent = acc
+            self.query_one(Bar).styles.border_top = ("solid", rgb(acc))
+            self.query_one(Tabs).render_tabs(self.query_one(ContentSwitcher).current)
+
+    def up_next(self):
+        pos, pl = self.st.get("playlist-pos"), self.st.get("playlist") or []
+        if pos is None or pos < 0 or pos + 1 >= len(pl):
+            return None
+        vid = yt.vid_of(pl[pos + 1].get("filename", ""))
+        return dict(self.meta.get(vid) or {}, id=vid)
 
     def action_cycle_tab(self):
         keys = [k for k, _ in TABS]

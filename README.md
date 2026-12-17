@@ -16,6 +16,10 @@ YouTube music in your terminal. Made for Termux and herdr, and it runs on any Li
  0:29 / 5:20                        ∞ radio  vol 30  3/16
 ```
 
+- **A real player screen**: the cover, blurred and darkened, fills the background. A large cover sits on top, with the
+  title, seek bar and buttons drawn over it, all tinted by an accent colour taken from the artwork (it changes with
+  every song, like YouTube Music). A full-screen **lyrics** view uses the same backdrop. Everything is drawn in
+  half-block pixels and is clickable.
 - **Search** YouTube Music (songs, artists, albums, playlists) or plain YouTube (`ctrl+t`), with live completions. Or paste any
   YouTube / YouTube Music link: a video, playlist, album, channel or `@handle`.
 - **Browse** artist pages, albums, playlists and channels; `esc` goes back.
@@ -27,7 +31,6 @@ YouTube music in your terminal. Made for Termux and herdr, and it runs on any Li
 - **Chapters**: marked on the seek bar; `c` lists them, `L` loops one (handy for long mixes), or repeats the track.
 - **SponsorBlock**: skips the non-music parts of music videos (intros, talking). The lookup sends only a 4-character
   hash prefix, never the video id.
-- **Cover art** in half-block pixels: any truecolor terminal, no sixel needed.
 - **Keeps playing** when you close it: playback lives in a background mpv. Quit and reopen, or drive it from the shell.
   The queue and position survive restarts, and even a phone reboot.
 - **Android**: media notification with lock-screen controls and cover art (Termux:API), plus a wake lock while playing.
@@ -67,7 +70,7 @@ hum quit                     # stop the music and the background player
 | `←` `→` | seek 10 s |
 | `+` `-` | volume |
 | `/` | search (`ctrl+t` switches YouTube Music / YouTube) |
-| `tab`, `1`–`4` | search · queue · now · history |
+| `tab`, `1`–`5` | search · queue · now · lyrics · history |
 | `enter` | play now (or open an album, artist or playlist) |
 | `n` / `a` | play next / add to the queue (works on albums and playlists too) |
 | `P` / `A` | play all / add all from the page |
