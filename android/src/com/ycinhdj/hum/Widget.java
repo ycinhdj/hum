@@ -223,7 +223,7 @@ public class Widget extends AppWidgetProvider {
         else if (layout == R.layout.w_strip) { text = widthDp - 202; ts = 14; as = 12; }
         else if (layout == R.layout.w_square) { text = widthDp - 78; ts = 15; as = 12; }
         else return layout;
-        String[] ta = names(s);
+        String[] ta = names(s, layout == R.layout.w_square);
         android.util.DisplayMetrics dm = c.getResources().getDisplayMetrics();
         float room = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_DIP, text, dm);
         Paint p = new Paint();
@@ -246,7 +246,7 @@ public class Widget extends AppWidgetProvider {
 
         // text: the track, or what to do when there is none
         if (layout != R.layout.w_tiny) {
-            String[] ta = names(s);
+            String[] ta = names(s, layout == R.layout.w_square);
             v.setTextViewText(R.id.title, has ? ta[0] : "hum");
             v.setTextViewText(R.id.artist, has ? ta[1] : live ? "Nothing playing" : "Start hum in Termux");
             v.setTextColor(R.id.artist, has ? lighten(accent) : 0x99FFFFFF);
@@ -314,9 +314,17 @@ public class Widget extends AppWidgetProvider {
 
     /** Title and subtitle: the subtitle is the chapter playing ("4/12 · Name") when the video has chapters. */
     static String[] names(JSONObject s) {
+        return names(s, false);
+    }
+
+    /** short: just the chapter's name, for the small squares where "14/40 · " would leave no room for it. */
+    static String[] names(JSONObject s, boolean shortLabel) {
         String[] ta = feat(s.optString("title"), s.optString("artist"));
         String ch = s.optString("chapter_label", "");
-        if (!ch.isEmpty()) ta[1] = ch;
+        if (!ch.isEmpty()) {
+            int dot = ch.indexOf(" · ");
+            ta[1] = shortLabel && dot >= 0 ? ch.substring(dot + 3) : ch;
+        }
         return ta;
     }
 
