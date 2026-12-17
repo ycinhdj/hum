@@ -9,7 +9,9 @@ DEFAULTS = dict(
     radio_batch=10,       # tracks added per radio top-up
     sponsorblock=True,    # skip non-music parts of music videos (SponsorBlock "music_offtopic")
     notification=True,    # Android media notification with lock screen controls (needs Termux:API)
-    wake_lock=True,       # hold a Termux wake lock while playing, so the screen-off CPU sleep can't stall audio
+    wake_lock=True,
+    companion=True,       # talk to the hum Android companion app (real media card) when it is installed
+    companion_port=47811,       # hold a Termux wake lock while playing, so the screen-off CPU sleep can't stall audio
     scope="music",        # default search: "music" (YouTube Music) or "video" (YouTube)
     mpv_args=[],          # extra mpv options, e.g. ["--af=loudnorm"]
 )

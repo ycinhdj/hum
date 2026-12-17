@@ -33,7 +33,10 @@ YouTube music in your terminal. Made for Termux and herdr, and it runs on any Li
   hash prefix, never the video id.
 - **Keeps playing** when you close it: playback lives in a background mpv. Quit and reopen, or drive it from the shell.
   The queue and position survive restarts, and even a phone reboot.
-- **Android**: media notification with lock-screen controls and cover art (Termux:API), plus a wake lock while playing.
+- **Android**: with the small companion app (`android/`, built on the phone by `android/build.sh`), hum is a real
+  Android media session. You get the system media card with cover and seek bar, plus lock-screen, Bluetooth headset and
+  watch controls. Without the app, hum falls back to a Termux:API notification with buttons. It also holds a wake lock
+  while playing.
 
 ## Install (Termux)
 
@@ -81,6 +84,18 @@ hum quit                     # stop the music and the background player
 
 The mouse works too: click tabs, rows and the seek bar.
 
+## Android companion app
+
+Termux can't register a media session, so `android/` holds a tiny app (one service, plain Java, no Gradle) that can.
+The daemon serves line-JSON state on `127.0.0.1:47811` and launches the app with `am start`. The app mirrors that
+state into a `MediaSession` and sends button presses back.
+
+```sh
+pkg install openjdk-21 aapt2 d8 apksigner
+# plus an android.jar, e.g. from Google's platform-36 zip, in ~/.local/opt/android-sdk/android-36/
+bash android/build.sh          # -> android/hum-companion.apk, then install it
+```
+
 ## Config
 
 `~/.config/hum/config.toml`, every key optional:
@@ -92,6 +107,7 @@ radio_batch = 10
 sponsorblock = true
 notification = true    # Android media notification
 wake_lock = true
+companion = true       # use the Android companion app when installed
 scope = "music"        # or "video"
 mpv_args = []          # e.g. ["--af=loudnorm"]
 ```

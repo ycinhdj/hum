@@ -83,6 +83,8 @@ class Daemon:
         self.notify_line = None
         self.has_api = bool(shutil.which("termux-notification"))
         self.saved_t = 0.0
+        self.companions = set()                            # connected Android companion apps (stream writers)
+        self.duration = None
         self.restoring = False
 
     # -------------------------------------------------------------- lifecycle
@@ -114,6 +116,10 @@ class Daemon:
         await self.c.observe("playlist-pos", lambda *_: self.spawn(self.check_autoplay()))
         await self.c.observe("playlist-count", lambda *_: self.spawn(self.check_autoplay()))
         await self.c.observe("time-pos/full", self.on_time)
+        await self.c.observe(mpv.META, lambda *_: self.spawn(self.broadcast()))
+        await self.c.observe("duration", self.on_duration)
+        self.c.on_event(lambda ev: ev.get("event") == "playback-restart" and self.spawn(self.broadcast()))
+        await self.start_companion()
         print(f"hum daemon: mpv pid {proc.pid}, socket {sock}", flush=True)
         await asyncio.wait([asyncio.create_task(proc.wait()), asyncio.create_task(self.c.closed.wait())],
                            return_when=asyncio.FIRST_COMPLETED)
@@ -140,11 +146,13 @@ class Daemon:
         if self.vid:
             self.spawn(self.track_started(self.vid))
         self.spawn(self.notify())
+        self.spawn(self.broadcast())
         self.update_wakelock()
 
     def on_pause(self, _, paused):
         self.paused = bool(paused)
         self.spawn(self.notify())
+        self.spawn(self.broadcast())
         self.update_wakelock()
 
     def on_volume(self, _, v):
@@ -157,6 +165,7 @@ class Daemon:
             self.vid = None
             self.update_wakelock()
             self.spawn(self.notify())
+            self.spawn(self.broadcast())
 
     def on_time(self, _, t):
         if t is None or not self.vid:
@@ -256,7 +265,90 @@ class Daemon:
             await mpv.aenqueue(self.c, fresh, "append")
             await self.c.command("show-text", f"radio: +{len(fresh)}")
 
-    # -------------------------------------------------------------- android
+    # -------------------------------------------------------------- android companion app (real media session)
+    def on_duration(self, _, d):
+        self.duration = d
+        self.spawn(self.broadcast())
+
+    async def start_companion(self):
+        """Listen for the companion app on localhost and ask Android to start it (a no-op if it isn't installed)."""
+        if not self.cfg["companion"]:
+            return
+        try:
+            await asyncio.start_server(self.companion_conn, "127.0.0.1", self.cfg["companion_port"])
+        except OSError as e:
+            print("hum daemon: companion port:", e, flush=True)
+            return
+        if shutil.which("am"):
+            await asyncio.to_thread(subprocess.run, ["am", "start", "-n", "com.ycinhdj.hum/.Launch"],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+        self.spawn(self.heartbeat())
+
+    async def heartbeat(self):
+        while True:
+            await asyncio.sleep(15)
+            await self.broadcast()
+
+    async def state_msg(self):
+        vid = self.vid
+        m = await self.meta(vid) if vid else {}
+        pos = await self.c.get("time-pos", 0) if vid else 0
+        return dict(vid=vid or "", title=m.get("title") or (await self.c.get("media-title", "") if vid else ""),
+                    artist=m.get("sub", ""), album=m.get("album") or "", duration=self.duration or m.get("duration") or 0,
+                    position=pos or 0, playing=bool(vid) and not self.paused, art=(m.get("thumb") or (yt.vthumb(vid).replace("mqdefault", "hqdefault") if vid else "")))
+
+    async def broadcast(self):
+        if not self.companions:
+            return
+        line = (json.dumps(await self.state_msg(), ensure_ascii=False) + "\n").encode()
+        for w in list(self.companions):
+            try:
+                w.write(line)
+                await w.drain()
+            except Exception:
+                self.companions.discard(w)
+
+    async def companion_conn(self, reader, writer):
+        self.companions.add(writer)
+        print("hum daemon: companion connected", flush=True)
+        self.notify_line = "companion"
+        self.spawn(self.notify())                         # the system media card replaces the Termux:API one
+        await self.broadcast()
+        try:
+            while line := await reader.readline():
+                try:
+                    msg = json.loads(line)
+                except ValueError:
+                    continue
+                await self.companion_cmd(msg)
+        except Exception:
+            pass
+        finally:
+            self.companions.discard(writer)
+            writer.close()
+            print("hum daemon: companion gone", flush=True)
+            self.notify_line = None
+            self.spawn(self.notify())
+
+    async def companion_cmd(self, msg):
+        cmd = msg.get("cmd")
+        if cmd == "play":
+            await self.c.command("set_property", "pause", False)
+        elif cmd == "pause":
+            await self.c.command("set_property", "pause", True)
+        elif cmd == "toggle":
+            await self.c.command("cycle", "pause")
+        elif cmd == "next":
+            await self.c.command("playlist-next", "force")
+        elif cmd == "prev":
+            if (await self.c.get("time-pos", 0) or 0) > 5:
+                await self.c.command("seek", 0, "absolute")
+            else:
+                await self.c.command("playlist-prev", "force")
+        elif cmd == "seek" and isinstance(msg.get("t"), (int, float)):
+            await self.c.command("seek", msg["t"], "absolute")
+
+    # -------------------------------------------------------------- android (Termux:API fallback)
     def update_wakelock(self):
         self.set_wakelock(bool(self.vid) and not self.paused)
 
@@ -270,6 +362,10 @@ class Daemon:
         if not self.has_api or not self.cfg["notification"]:
             return
         await asyncio.sleep(0.3)                           # coalesce bursts (path + pause + meta)
+        if self.companions:                                # the companion app shows the real media card
+            await asyncio.to_thread(subprocess.run, ["termux-notification-remove", "hum"], timeout=10)
+            self.notify_line = "companion"
+            return
         if not self.vid:
             line = None
         else:
@@ -285,8 +381,9 @@ class Daemon:
         hum = shutil.which("hum") or "hum"
         args = ["termux-notification", "--id", "hum", "--type", "media", "--ongoing", "--alert-once", "--priority", "low",
                 "--title", title or vid, "--content", (("⏸ " if paused else "") + (sub or "")).strip() or "hum",
-                "--media-previous", f"{hum} prev", "--media-pause", f"{hum} pause",
-                "--media-play", f"{hum} play", "--media-next", f"{hum} next",
+                "--media-previous", f"{hum} prev",
+                *(["--media-play", f"{hum} play"] if paused else ["--media-pause", f"{hum} pause"]),   # one toggle, not both
+                "--media-next", f"{hum} next",
                 "--action", f"{hum} toggle"]
         img = await asyncio.to_thread(art.fetch, vid, thumb)
         if img:
