@@ -96,3 +96,35 @@ def test_enqueue_play_jumps_to_a_queued_copy():
     assert mpv.enqueue_cmds(it, "play", pos=2, count=4, ids=ids)[-1] == ["playlist-play-index", 3]   # the next copy
     assert mpv.enqueue_cmds(it, "play", pos=3, count=4, ids=ids[:2])[-1] == ["playlist-play-index", 1]   # else the first
     assert not any(isinstance(c, dict) for c in mpv.enqueue_cmds(it, "play", pos=0, count=4, ids=ids))   # nothing loaded
+
+
+def test_chapters_parse_span_and_modes():
+    from hum import chapters as C
+    chs = C.parse([{"time": 60, "title": "B"}, {"time": 0, "title": ""}, {"time": 150, "title": " C "}], 200)
+    assert [(c["start"], c["end"], c["title"]) for c in chs] == [(0, 60, "Part 1"), (60, 150, "B"), (150, 200, "C")]
+    assert C.parse(None, 100) == [] and C.at(chs, 59.9) == 0 and C.at(chs, 60) == 1 and C.at(chs, 500) == 2
+    assert C.span(chs, 1) == (60, 150 - C.EDGE) and C.span(chs, 2) == (150, 200 - C.EDGE)
+    assert C.mode("no", "no") == "off" and C.mode("inf", "no") == "track" and C.mode("no", 60.0) == "chapter"
+    assert [C.next_mode(m, True) for m in ("off", "chapter", "track")] == ["chapter", "track", "off"]
+    assert [C.next_mode(m, False) for m in ("off", "track", "chapter")] == ["track", "off", "off"]
+    on = C.set_mode("chapter", chs, 1)
+    assert ["set_property", "ab-loop-a", 60] in on and ["set_property", C.FLAG, True] in on and ["set_property", "loop-file", "no"] in on
+    assert ["set_property", "loop-file", "inf"] in C.set_mode("track") and ["set_property", "ab-loop-a", "no"] in C.set_mode("track")
+    assert C.follow(chs, 1, 60.0, 150 - C.EDGE) == [] and C.follow(chs, 2, 60.0, 150 - C.EDGE)[0] == ["set_property", "ab-loop-a", 150]
+    assert C.jump(chs, 2)[0] == ["seek", 150, "absolute"] and C.jump(chs, 9) == []
+    assert C.label(chs, 1) == "2/3 · B" and C.label(chs, -1) == ""
+
+
+def test_chapter_titles_lose_uploader_numbering():
+    from hum.chapters import clean
+    assert [clean(t) for t in ("3..Scuba - A", "03 - Song", "[12:34] Song", "2. Elements", "7) Track")] == ["Scuba - A", "Song", "Song", "Elements", "Track"]
+    assert [clean(t) for t in ("99 Problems", "1999", "1-800-273-8255", "Intro", "3:16 AM", "12:34 - Song")] == ["99 Problems", "1999", "1-800-273-8255", "Intro", "3:16 AM", "Song"]
+
+
+def test_chapter_loop_ignores_its_own_wrap():
+    from hum import chapters as C
+    chs = C.parse([{"time": 0}, {"time": 60}, {"time": 150}], 200)
+    a, b = C.span(chs, 1)
+    assert C.follow(chs, 0, a, b, pos=59.9) == []                  # the jump back to A landed a hair early
+    assert C.follow(chs, 2, a, b, pos=150.0)[0] == ["set_property", "ab-loop-a", 150]   # a real jump ahead
+    assert C.follow(chs, 0, a, b, pos=0.0)[0] == ["set_property", "ab-loop-a", 0]       # a real jump back

@@ -246,7 +246,7 @@ def _font(size):
     return ImageFont.load_default(size)
 
 
-def now_card(path, pos, dur, heat=None, colour=None):
+def now_card(path, pos, dur, heat=None, colour=None, marks=(), loop=None):
     """The picture for the Termux:API notification (it can't show a seek bar or a small cover, only one picture):
     a wide card with the blurred cover behind, the cover small on the left, and the progress over the 'most replayed'
     heatmap in the cover's colour. Written atomically; returns its path."""
@@ -280,6 +280,13 @@ def now_card(path, pos, dur, heat=None, colour=None):
     d.rounded_rectangle([left, y - 3 * S, right, y + 3 * S], 3 * S, fill=(255, 255, 255, 64))
     xk = left + int((right - left) * frac)
     d.rounded_rectangle([left, y - 3 * S, max(left + 6 * S, xk), y + 3 * S], 3 * S, fill=(*colour, 255))
+    if dur:
+        if loop and all(isinstance(v, (int, float)) for v in loop):   # the looped chapter: a bright band over the bar
+            xa, xb = (left + int((right - left) * max(0.0, min(1.0, v / dur))) for v in loop)
+            d.rounded_rectangle([xa, y - 7 * S, max(xa + 4 * S, xb), y + 7 * S], 5 * S, outline=(255, 255, 255, 200), width=2 * S)
+        for t in marks:                                    # chapter starts: gaps in the bar
+            xm = left + int((right - left) * max(0.0, min(1.0, t / dur)))
+            d.rectangle([xm - 2 * S, y - 5 * S, xm + 2 * S, y + 5 * S], fill=(0, 0, 0, 200))
     d.ellipse([xk - 9 * S, y - 9 * S, xk + 9 * S, y + 9 * S], fill=(255, 255, 255, 255))
     f = _font(42 * S)
     fmt = lambda s: f"{int(s) // 60}:{int(s) % 60:02d}"

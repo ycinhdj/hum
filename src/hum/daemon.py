@@ -19,7 +19,7 @@ import subprocess
 import sys
 import time
 
-from . import art, config, mpv, paths, yt
+from . import art, chapters, config, mpv, paths, yt
 
 
 def ytdlp_path():
@@ -144,6 +144,9 @@ class Daemon:
         await self.c.observe(mpv.META, lambda *_: self.spawn(self.broadcast()))
         await self.c.observe("user-data/hum/autoplay", lambda *_: self.spawn(self.broadcast()))
         await self.c.observe("loop-file", lambda *_: self.spawn(self.broadcast()))
+        await self.c.observe("chapter", self.on_chapter)
+        for p in ("chapter-list", "ab-loop-a", "ab-loop-b"):
+            await self.c.observe(p, lambda *_: (self.spawn(self.broadcast()), self.spawn(self.notify())))
         await self.c.observe("duration", self.on_duration)
         self.c.on_event(lambda ev: ev.get("event") == "playback-restart" and self.spawn(self.broadcast()))
         await self.start_companion()
@@ -172,7 +175,11 @@ class Daemon:
 
     # -------------------------------------------------------------- events
     def on_path(self, _, path):
-        self.vid = yt.vid_of(path) if path else None
+        vid = yt.vid_of(path) if path else None
+        if vid != self.vid:                               # a chapter loop belongs to its video: never trap the next one
+            for cmd in chapters.set_mode("off")[:3]:
+                self.spawn(self.c.command(*cmd))
+        self.vid = vid
         if self.vid:
             self.spawn(self.track_started(self.vid))
         self.spawn(self.notify())
@@ -305,6 +312,27 @@ class Daemon:
             await self.c.command("show-text", f"radio: +{len(fresh)}")
 
     # -------------------------------------------------------------- android companion app (real media session)
+    def on_chapter(self, _, i):
+        self.spawn(self.chapter_changed(i))
+
+    async def chapter_changed(self, i):
+        if isinstance(i, int) and await self.c.get(chapters.FLAG, False):    # a looped chapter follows your jumps
+            chs = await self.chapters()
+            for cmd in chapters.follow(chs, i, await self.c.get("ab-loop-a", "no"), await self.c.get("ab-loop-b", "no"),
+                                       await self.c.get("time-pos")):
+                await self.c.command(*cmd)
+        self.spawn(self.notify())
+        await self.broadcast()
+
+    async def chapters(self):
+        return chapters.parse(await self.c.get("chapter-list", []), self.duration or await self.c.get("duration", 0))
+
+    async def loop_info(self):
+        """(chapters, chapter index, loop mode)"""
+        chs = await self.chapters() if self.vid else []
+        i = await self.c.get("chapter", -1) if chs else -1
+        return chs, i if isinstance(i, int) else -1, chapters.mode(await self.c.get("loop-file", "no"), await self.c.get("ab-loop-a", "no"))
+
     def on_duration(self, _, d):
         self.duration = d
         self.spawn(self.broadcast())
@@ -385,7 +413,11 @@ class Daemon:
         m = await self.meta(vid) if vid else {}
         q = await self.queue_msg()
         pos = await self.c.get("time-pos", 0) if vid else 0
-        return dict(vid=vid or "", title=m.get("title") or (await self.c.get("media-title", "") if vid else ""),
+        chs, ci, lm = await self.loop_info()
+        return dict(chapters=chs, chapter=ci, loop_mode=lm, chapter_label=chapters.label(chs, ci),
+                    loop_a=await self.c.get("ab-loop-a", "no") if lm == "chapter" else None,
+                    loop_b=await self.c.get("ab-loop-b", "no") if lm == "chapter" else None,
+                    vid=vid or "", title=m.get("title") or (await self.c.get("media-title", "") if vid else ""),
                     artist=m.get("sub", ""), album=m.get("album") or "", duration=self.duration or m.get("duration") or 0,
                     position=pos or 0, playing=bool(vid) and not self.paused,
                     accent=await self.accent_of(vid, m.get("thumb")) if vid else "",
@@ -453,13 +485,18 @@ class Daemon:
                 await self.c.command("playlist-prev", "force")
         elif cmd == "autoplay":                            # the widget's ∞ (as in the TUI)
             await self.c.command("set_property", "user-data/hum/autoplay", not await self.c.get("user-data/hum/autoplay", False))
-        elif cmd == "loop":                                # the widget's ⟲: a chapter loop ends, else repeat the track
-            if isinstance(await self.c.get("ab-loop-a", "no"), (int, float)):
-                await self.c.command("set_property", "ab-loop-a", "no")
-                await self.c.command("set_property", "ab-loop-b", "no")
-                self.spawn(self.broadcast())
-            else:
-                await self.c.command("set_property", "loop-file", "no" if await self.c.get("loop-file", "no") == "inf" else "inf")
+        elif cmd == "loop":                                # ⟲: off -> this chapter -> the track -> off
+            chs, ci, lm = await self.loop_info()
+            for c in chapters.set_mode(chapters.next_mode(lm, ci >= 0), chs, ci):
+                await self.c.command(*c)
+        elif cmd == "chapter" and isinstance(msg.get("i"), int):      # a tap on a chapter
+            for c in chapters.jump(await self.chapters(), msg["i"]):
+                await self.c.command(*c)
+        elif cmd == "loop-chapter" and isinstance(msg.get("i"), int):  # its ⟲: loop that chapter, or stop looping it
+            chs, ci, lm = await self.loop_info()
+            on = lm == "chapter" and ci == msg["i"]
+            for c in chapters.set_mode("off" if on else "chapter", chs, msg["i"]) + ([] if on else chapters.jump(chs, msg["i"])):
+                await self.c.command(*c)
         elif cmd == "play-index" and isinstance(msg.get("i"), int):   # a tap on the widget's queue
             await self.c.command("playlist-play-index", msg["i"])
             await self.c.command("set_property", "pause", False)
@@ -500,21 +537,24 @@ class Daemon:
         else:
             m = await self.meta(self.vid)
             pos = await self.c.get("time-pos", 0) or 0
+            chs, ci, lm = await self.loop_info()
             line = (self.vid, m.get("title") or await self.c.get("media-title", ""), m.get("sub", ""), self.paused, m.get("thumb"),
-                    int(pos // 15))                    # the card's progress: redrawn every 15 s
+                    int(pos // 15), ci, lm)            # the card's progress: redrawn every 15 s, and on a chapter or loop change
         if line == self.notify_line:
             return
         self.notify_line = line
         if line is None:
             await asyncio.to_thread(subprocess.run, ["termux-notification-remove", NOTE_ID], timeout=10)
             return
-        vid, title, sub, paused, thumb, _ = line
+        vid, title, sub, paused, thumb, _, ci, lm = line
         # Termux:API can't make a real media card (no media session: that is the companion's job). With a cover it
         # draws a big picture, which hides media buttons, so the controls are plain buttons under the picture.
         # Each runs `hum` against this daemon's own socket.
         hum = f"HUM_SOCKET={shlex.quote(paths.socket())} {shlex.quote(shutil.which('hum') or 'hum')}"
         m = await self.meta(vid)
-        line2 = " · ".join(x for x in (sub, m.get("album")) if x) or "hum"
+        line2 = chapters.label(chs, ci) or " · ".join(x for x in (sub, m.get("album")) if x) or "hum"
+        if lm != "off":
+            line2 = "⟲ " + line2
         args = ["termux-notification", "--id", NOTE_ID, "--ongoing", "--alert-once", "--priority", "low",
                 "--icon", "music_note", "--title", title or vid, "--content", ("Paused · " if paused else "") + line2,
                 "--button1", "⏮\ufe0e  Prev", "--button1-action", f"{hum} prev",
@@ -526,7 +566,8 @@ class Daemon:
             try:                                           # a wide card: small cover, progress over the heatmap
                 dur = self.duration or m.get("duration") or 0
                 heat = (await asyncio.to_thread(yt.media, vid) or {}).get("heatmap")
-                img = await asyncio.to_thread(art.now_card, img, pos, dur, heat)
+                loop = (await self.c.get("ab-loop-a"), await self.c.get("ab-loop-b")) if lm == "chapter" else None
+                img = await asyncio.to_thread(art.now_card, img, pos, dur, heat, None, [c["start"] for c in chs[1:]], loop)
             except Exception as e:
                 print("hum daemon: notification card:", e, flush=True)
             args += ["--image-path", img]

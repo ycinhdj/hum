@@ -5,7 +5,7 @@ import argparse
 import json
 import sys
 
-from . import __version__, config, daemon, mpv, yt
+from . import __version__, chapters, config, daemon, mpv, yt
 
 HELP = """\
 hum                       open the player (starts playback daemon if needed)
@@ -17,6 +17,9 @@ hum pause | toggle | next | prev | stop
 hum seek [+|-]SECONDS     relative seek; plain number = absolute
 hum vol [+|-]N            volume
 hum autoplay on|off       radio top-up when the queue runs out
+hum chapters              the chapters of this video (if it has some)
+hum chapter N|next|prev   play chapter N (from 1), or the next / previous one
+hum loop [off|chapter|track]   repeat this chapter or the track; no argument = cycle
 hum status [--json]       what is playing
 hum queue                 the queue
 hum fix-audio             reopen the audio output (if Android went silent)
@@ -166,6 +169,38 @@ def main(argv=None):
         on = {"on": True, "off": False}.get(arg, not c.get("user-data/hum/autoplay"))
         c.command("set_property", "user-data/hum/autoplay", on)
         print("autoplay", "on" if on else "off")
+    elif cmd in ("chapters", "chapter", "loop"):
+        chs = chapters.parse(c.get("chapter-list"), c.get("duration"))
+        cur = c.get("chapter")
+        cur = cur if isinstance(cur, int) and chs else -1
+        lm = chapters.mode(c.get("loop-file"), c.get("ab-loop-a"))
+        if cmd == "chapters":
+            if not chs:
+                print("no chapters in this video")
+            for i, ch in enumerate(chs):
+                mark = ("⟲" if lm == "chapter" else "▶") if i == cur else " "
+                print(f"{mark} {i + 1:3d}  {_fmt(ch['start']):>8}  {ch['title']}")
+        elif cmd == "chapter":
+            if not chs:
+                raise SystemExit("hum: no chapters in this video")
+            i = {"next": cur + 1, "prev": cur - 1, "previous": cur - 1}.get(arg)
+            if i is None:
+                try:
+                    i = int(arg) - 1
+                except ValueError:
+                    raise SystemExit("usage: hum chapter N|next|prev")
+            if not 0 <= i < len(chs):
+                raise SystemExit(f"hum: chapters are 1-{len(chs)}")
+            for cmd_ in chapters.jump(chs, i):
+                c.command(*cmd_)
+            print(chapters.label(chs, i))
+        else:
+            new = arg if arg in ("off", "chapter", "track") else chapters.next_mode(lm, cur >= 0)
+            if new == "chapter" and cur < 0:
+                raise SystemExit("hum: no chapters in this video")
+            for cmd_ in chapters.set_mode(new, chs, cur):
+                c.command(*cmd_)
+            print("loop", new + (f": {chs[cur]['title']}" if new == "chapter" else ""))
     elif cmd == "status":
         status(c, a.json)
     elif cmd == "queue":

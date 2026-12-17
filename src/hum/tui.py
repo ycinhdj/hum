@@ -18,7 +18,7 @@ from textual.widget import Widget
 from textual.widgets import ContentSwitcher, Footer, Input, OptionList, Static
 from textual.widgets.option_list import Option
 
-from . import art, config, daemon, mpv, paths, yt
+from . import art, chapters, config, daemon, mpv, paths, yt
 from .stage import Stage
 
 ICON = dict(video="♪", album="◉", artist="☻", playlist="≡", channel="▣")
@@ -167,8 +167,10 @@ class Bar(Widget):
         if isinstance(chap, int) and 0 <= chap < len(cl):
             left += f"  §{chap + 1}/{len(cl)} {cl[chap].get('title', '')}"
         flags = []
-        if loop or st.get("loop-file") == "inf":
-            flags.append("⟲")
+        if loop:
+            flags.append("⟲ chapter")
+        elif st.get("loop-file") == "inf":
+            flags.append("⟲ track")
         if st.get("autoplay"):
             flags.append("∞ radio")
         flags.append(f"vol {int(st.get('volume') or 0)}")
@@ -199,6 +201,8 @@ class Bar(Widget):
         dur = a.st.get("duration")
         if off.y in (1, 2) and dur and x >= 0:             # the heatmap row and the seek bar
             a.cmd("seek", max(0.0, min(1.0, x / w)) * dur, "absolute")
+        elif off.y == 3 and a.st.get("chapter-list"):      # the time line names the chapter: open the list
+            a.action_chapters()
         elif off.y == 0:
             a.show("now")
 
@@ -210,14 +214,20 @@ class Chapters(ModalScreen):
     """
     BINDINGS = [Binding("escape,c,q", "dismiss", "close"), Binding("l", "loop", "loop chapter")]
 
-    def __init__(self, chapters, current):
+    def __init__(self, chapters, current, looping=False):
         super().__init__()
-        self.chapters, self.current = chapters, current
+        self.chapters, self.current, self.looping = chapters, current, looping
 
     def compose(self):
-        ol = OptionList(*[Option(Text.assemble((f"{fmt(c.get('time'))}  ", "grey50"), (c.get("title") or f"part {i + 1}", "bold" if i == self.current else "")))
-                          for i, c in enumerate(self.chapters)])
-        ol.border_title = "chapters · enter jump · l loop"
+        acc = rgb(ACCENT)
+        rows = []
+        for i, c in enumerate(self.chapters):
+            now = i == self.current
+            mark = ("⟲ " if self.looping else "▶ ") if now else "  "
+            rows.append(Option(Text.assemble((mark, "bold " + acc), (f"{fmt(c['start'])}  ", "grey50"),
+                                             (c["title"], "bold " + acc if now else ""), (f"  {fmt(c['end'] - c['start'])}", "grey42"))))
+        ol = OptionList(*rows)
+        ol.border_title = f"{len(self.chapters)} chapters · enter play · l loop"
         yield ol
 
     def on_mount(self):
@@ -226,13 +236,14 @@ class Chapters(ModalScreen):
 
     @on(OptionList.OptionSelected)
     def jump(self, ev):
-        self.app.cmd("seek", self.chapters[ev.option_index]["time"], "absolute")
+        for c in chapters.jump(self.chapters, ev.option_index):
+            self.app.cmd(*c)
         self.dismiss()
 
     def action_loop(self):
         i = self.query_one(OptionList).highlighted
         if i is not None:
-            self.app.loop_chapter(i)
+            self.app.loop_chapter(i, toggle=True)
         self.dismiss()
 
 
@@ -272,7 +283,7 @@ class HumApp(App):
         Binding("minus", "vol(-5)", "vol-", show=False),
         Binding("r", "radio", "radio"),
         Binding("R", "autoplay", "autoplay", show=False),
-        Binding("c", "chapters", "chapters", show=False),
+        Binding("c", "chapters", "chapters"),           # in the footer only when the video has chapters
         Binding("L", "loop", "loop", show=False),
         Binding("m", "most_replayed", "most replayed", show=False),
         Binding("q", "quit", "quit"),
@@ -328,7 +339,7 @@ class HumApp(App):
         if await self.c.get(daemon.COMPANION) is False and self.cfg["companion"]:
             daemon.wake_companion()                        # we are on screen: Android allows the launch
         for p in ("path", "pause", "duration", "volume", "playlist", "playlist-pos", "playlist-count", "media-title",
-                  "chapter-list", "chapter", "ab-loop-a", "ab-loop-b", mpv.META, "user-data/hum/autoplay"):
+                  "chapter-list", "chapter", "ab-loop-a", "ab-loop-b", "loop-file", mpv.META, "user-data/hum/autoplay"):
             await self.c.observe(p, self.on_prop)
         await self.c.observe("time-pos", self.on_time)
         self.set_interval(0.25, self.tick)
@@ -359,6 +370,7 @@ class HumApp(App):
             self.dirty.add("queue")
         if name in ("chapter-list",):
             self.dirty.add("now")
+            self.refresh_bindings()
         self.dirty.add("bar")
 
     def on_time(self, _, value):
@@ -769,35 +781,46 @@ class HumApp(App):
             await self.c.command("playlist-clear")
             await self.enqueue(tracks, "append")
 
+    def chapter_list(self):
+        return chapters.parse(self.st.get("chapter-list"), self.st.get("duration"))
+
+    def check_action(self, action, parameters):
+        if action == "chapters":                          # hide "c chapters" from the footer when there are none
+            return bool(self.st.get("chapter-list"))
+        return True
+
     def action_chapters(self):
-        cl = self.st.get("chapter-list") or []
-        if not cl:
+        chs = self.chapter_list()
+        if not chs:
             self.notify("no chapters in this track", timeout=2)
             return
-        self.push_screen(Chapters(cl, self.st.get("chapter")))
+        cur = self.st.get("chapter")
+        self.push_screen(Chapters(chs, cur if isinstance(cur, int) else -1, chapters.mode(self.st.get("loop-file"), self.st.get("ab-loop-a")) == "chapter"))
 
-    def loop_chapter(self, i):
-        cl = self.st.get("chapter-list") or []
-        a = cl[i]["time"]
-        b = cl[i + 1]["time"] if i + 1 < len(cl) else self.st.get("duration")
-        self.cmd("set_property", "ab-loop-a", a)
-        self.cmd("set_property", "ab-loop-b", b)
-        self.cmd("seek", a, "absolute")
-        self.notify(f"looping {cl[i].get('title') or f'part {i + 1}'} · L to stop", timeout=3)
+    def loop_chapter(self, i, toggle=False):
+        chs = self.chapter_list()
+        if not 0 <= i < len(chs):
+            return
+        if toggle and chapters.mode(self.st.get("loop-file"), self.st.get("ab-loop-a")) == "chapter" and self.st.get("chapter") == i:
+            self.set_loop("off")
+            return
+        self.set_loop("chapter", i)
+        for c in chapters.jump(chs, i):
+            self.cmd(*c)
+
+    def set_loop(self, new, i=None):
+        chs = self.chapter_list()
+        i = self.st.get("chapter") if i is None else i
+        for c in chapters.set_mode(new, chs, i if isinstance(i, int) else -1):
+            self.cmd(*c)
+        self.st["loop-file"] = "inf" if new == "track" else "no"
+        self.notify({"off": "loop off", "track": "repeat track · L for off",
+                     "chapter": f"looping {chs[i]['title'] if chs and isinstance(i, int) and 0 <= i < len(chs) else 'chapter'} · L for the track"}[new], timeout=3)
 
     def action_loop(self):
-        if isinstance(self.st.get("ab-loop-a"), (int, float)):
-            self.cmd("set_property", "ab-loop-a", "no")
-            self.cmd("set_property", "ab-loop-b", "no")
-            self.notify("loop off", timeout=2)
-            return
         ch = self.st.get("chapter")
-        if isinstance(ch, int) and ch >= 0 and self.st.get("chapter-list"):
-            self.loop_chapter(ch)
-        else:
-            self.cmd("set_property", "loop-file", "inf" if self.st.get("loop-file") != "inf" else "no")
-            self.st["loop-file"] = "inf" if self.st.get("loop-file") != "inf" else "no"
-            self.notify("repeat track " + ("on" if self.st["loop-file"] == "inf" else "off"), timeout=2)
+        has = isinstance(ch, int) and ch >= 0 and bool(self.st.get("chapter-list"))
+        self.set_loop(chapters.next_mode(chapters.mode(self.st.get("loop-file"), self.st.get("ab-loop-a")), has))
 
     def action_most_replayed(self):
         vid = self.st.get("vid")
