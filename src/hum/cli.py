@@ -19,6 +19,7 @@ hum vol [+|-]N            volume
 hum autoplay on|off       radio top-up when the queue runs out
 hum status [--json]       what is playing
 hum queue                 the queue
+hum fix-audio             reopen the audio output (if Android went silent)
 hum quit                  stop playback and the daemon
 hum update                update hum, yt-dlp and the companion app (re-runs the installer)
 """
@@ -142,6 +143,9 @@ def main(argv=None):
             c.command("seek", 0, "absolute")
         else:
             c.command("playlist-prev", "force")
+    elif cmd == "fix-audio":
+        c.command("ao-reload")
+        print("audio output reopened")
     elif cmd == "stop":
         c.command("stop")
     elif cmd == "seek":

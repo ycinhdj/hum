@@ -90,6 +90,7 @@ class Daemon:
         self.notify_line = None
         self.has_api = bool(shutil.which("termux-notification"))
         self.saved_t = 0.0
+        self.paused_at = time.monotonic()
         self.companions = set()                            # connected Android companion apps (stream writers)
         self.duration = None
         self.restoring = False
@@ -157,7 +158,13 @@ class Daemon:
         self.update_wakelock()
 
     def on_pause(self, _, paused):
+        was = self.paused
         self.paused = bool(paused)
+        if self.paused:
+            self.paused_at = time.monotonic()
+        elif was and self.vid and time.monotonic() - self.paused_at >= 30:
+            # Android's OpenSL ES output can come back silent after a long pause: reopen it first
+            self.spawn(self.reload_audio("resumed after a long pause"))
         self.spawn(self.notify())
         self.spawn(self.broadcast())
         self.update_wakelock()
@@ -337,8 +344,15 @@ class Daemon:
             self.notify_line = None
             self.spawn(self.notify())
 
+    async def reload_audio(self, why):
+        print(f"hum daemon: reloading audio output ({why})", flush=True)
+        await self.c.command("ao-reload")
+
     async def companion_cmd(self, msg):
         cmd = msg.get("cmd")
+        if cmd == "ao-reload":                             # the companion saw Android's audio devices change
+            await self.reload_audio(msg.get("why") or "audio devices changed")
+            return
         if cmd == "play":
             await self.c.command("set_property", "pause", False)
         elif cmd == "pause":

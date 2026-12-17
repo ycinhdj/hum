@@ -5,6 +5,12 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.IntentFilter;
+import android.media.AudioDeviceCallback;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
@@ -52,6 +58,29 @@ public class HumService extends Service {
     boolean playing = false;
     Bitmap art;
 
+    AudioManager audio;
+    boolean devicesSeen;                                   // the first callback lists what is already there
+    final Runnable reloadAudio = () -> send("{\"cmd\":\"ao-reload\",\"why\":\"audio devices changed\"}");
+
+    /** Bluetooth, the watch, headphones...: when outputs change, hum reopens its audio output (OpenSL ES can go silent). */
+    final AudioDeviceCallback deviceCallback = new AudioDeviceCallback() {
+        @Override public void onAudioDevicesAdded(AudioDeviceInfo[] d) { changed(); }
+        @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] d) { changed(); }
+    };
+
+    void changed() {
+        if (!devicesSeen) { devicesSeen = true; return; }
+        main.removeCallbacks(reloadAudio);
+        main.postDelayed(reloadAudio, 1200);              // a route change comes as a burst: reload once, after it
+    }
+
+    /** Headphones unplugged: pause, like every Android player (so it doesn't blast from the speaker). */
+    final BroadcastReceiver noisy = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            if (playing) send("{\"cmd\":\"pause\"}");
+        }
+    };
+
     @Override
     public void onCreate() {
         super.onCreate();
@@ -75,6 +104,10 @@ public class HumService extends Service {
         }
         session.setActive(true);
         startForeground(NOTE, build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+
+        audio = getSystemService(AudioManager.class);
+        audio.registerAudioDeviceCallback(deviceCallback, main);
+        registerReceiver(noisy, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), Context.RECEIVER_NOT_EXPORTED);
 
         link = new Thread(this::linkLoop, "hum-link");
         link.start();
@@ -211,6 +244,8 @@ public class HumService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        audio.unregisterAudioDeviceCallback(deviceCallback);
+        unregisterReceiver(noisy);
         session.setActive(false);
         session.release();
         super.onDestroy();
