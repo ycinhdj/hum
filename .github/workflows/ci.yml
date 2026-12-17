@@ -90,7 +90,11 @@ jobs:
             -v "$PWD:/src:ro" termux/termux-docker:${{ matrix.arch }} \
             bash -c 'set -e
               cp -r /src/dist ~/dist && cp /src/install.sh ~/
-              yes | pkg update >/dev/null 2>&1 || true
+              # the main repo, not a random mirror (mirrors fail mid-sync); retry for transient errors
+              echo "deb https://packages-cf.termux.dev/apt/termux-main stable main" > "$PREFIX/etc/apt/sources.list"
+              rm -rf "$PREFIX/etc/termux/chosen_mirrors" "$PREFIX/etc/termux/mirrors" 2>/dev/null || true
+              for i in 1 2 3; do apt-get update -q && break; sleep 10; done
+              yes | apt-get -yq -o Dpkg::Options::=--force-confnew upgrade >/dev/null
               HUM_DIST=~/dist HUM_NO_APP=1 sh ~/install.sh
               hum --version
               hum --help >/dev/null
