@@ -106,6 +106,9 @@ public class HumService extends Service {
             @Override public void onSkipToPrevious() { send("{\"cmd\":\"prev\"}"); }
             @Override public void onStop() { send("{\"cmd\":\"pause\"}"); }
             @Override public void onSeekTo(long ms) { send("{\"cmd\":\"seek\",\"t\":" + (ms / 1000.0) + "}"); }
+            @Override public void onCustomAction(String action, android.os.Bundle extras) {   // the card's ∞ and ⟲
+                if ("autoplay".equals(action) || "loop".equals(action)) send("{\"cmd\":\"" + action + "\"}");
+            }
         });
         Intent open = getPackageManager().getLaunchIntentForPackage("com.termux");
         if (open != null) {
@@ -196,7 +199,12 @@ public class HumService extends Service {
         }
         publishMeta();
         widget(j, newVid);
+        boolean auto = j.optBoolean("autoplay"), loop = j.optBoolean("loop");
         session.setPlaybackState(new PlaybackState.Builder()
+                .addCustomAction(new PlaybackState.CustomAction.Builder("autoplay",
+                        auto ? "Radio autoplay: on" : "Radio autoplay: off", auto ? R.drawable.w_auto : R.drawable.w_auto_off).build())
+                .addCustomAction(new PlaybackState.CustomAction.Builder("loop",
+                        loop ? "Repeat: on" : "Repeat: off", loop ? R.drawable.w_loop : R.drawable.w_loop_off).build())
                 .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
                         | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS
                         | PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_STOP)
