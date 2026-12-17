@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 132 58" width="528" height="232">
+  <!-- hum wordmark: one monoline weight, arches up-down-up-up so the word reads as a sound wave -->
+  <defs>
+    <linearGradient id="wave" x1="5" y1="0" x2="127" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FF5FA2"/>
+      <stop offset="0.55" stop-color="#A855F7"/>
+      <stop offset="1" stop-color="#22D3EE"/>
+    </linearGradient>
+  </defs>
+  <g fill="none" stroke="url(#wave)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M10 10 V48 M10 48 V32 A12 12 0 0 1 34 32 V48"/>
+    <path d="M46 20 V36 A12 12 0 0 0 70 36 M70 20 V48"/>
+    <path d="M82 48 V30 A10 10 0 0 1 102 30 V48 M102 30 A10 10 0 0 1 122 30 V48"/>
+  </g>
+</svg>

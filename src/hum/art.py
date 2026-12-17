@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import functools
 import os
+import re
 import urllib.request
 
 from rich.style import Style
@@ -11,12 +12,35 @@ from rich.text import Text
 from . import paths, yt
 
 
+_best = {}
+
+
+def best_url(vid, url=None):
+    """The sharpest cover URL for a track: YouTube Music art at 544 px, else the video's 1280x720 frame
+    (maxresdefault, which not every video has), else its 480x360 one."""
+    if url and "googleusercontent" in url:
+        return re.sub(r"=w\d+-h\d+.*$", "=w544-h544-l90-rj", url)
+    if vid in _best:
+        return _best[vid]
+    for name in ("maxresdefault", "hqdefault"):
+        u = f"https://i.ytimg.com/vi/{vid}/{name}.jpg"
+        try:
+            req = urllib.request.Request(u, method="HEAD", headers=yt.UA)
+            with urllib.request.urlopen(req, timeout=6) as r:
+                if r.status == 200:
+                    _best[vid] = u
+                    return u
+        except Exception:
+            continue
+    return url or yt.vthumb(vid)
+
+
 def fetch(vid, url=None):
-    """Path of the cached cover for a video (its YouTube Music art when known), or None."""
-    f = paths.cache("thumbs", f"{vid}.jpg")
+    """Path of the cached cover for a video (sharpest available), or None."""
+    f = paths.cache("covers", f"{vid}.jpg")
     if os.path.exists(f):
         return f
-    for u in filter(None, [url, f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"]):
+    for u in dict.fromkeys(filter(None, [best_url(vid, url), url, f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"])):
         try:
             with urllib.request.urlopen(urllib.request.Request(u, headers=yt.UA), timeout=8) as r:
                 data = r.read()
@@ -62,8 +86,11 @@ def placeholder(cols, rows):
 # ---------------------------------------------------------------- full-screen player: pixels, not text
 @functools.lru_cache(maxsize=8)
 def _square(path):
-    from PIL import Image
+    from PIL import Image, ImageChops
     im = Image.open(path).convert("RGB")
+    box = ImageChops.difference(im, Image.new("RGB", im.size, (0, 0, 0))).convert("L").point(lambda v: 255 if v > 24 else 0).getbbox()
+    if box and (box[2] - box[0]) * (box[3] - box[1]) > im.size[0] * im.size[1] * 0.4:
+        im = im.crop(box)                                  # drop black letterbox bars
     w, h = im.size
     side = min(w, h)
     return im.crop(((w - side) // 2, (h - side) // 2, (w + side) // 2, (h + side) // 2))
@@ -116,3 +143,93 @@ def accent(path):
         return (230, 80, 160)
     r, g, b = colorsys.hls_to_rgb(h, max(0.62, min(l, 0.75)), max(s, 0.65))
     return (int(r * 255), int(g * 255), int(b * 255))
+
+
+# ---------------------------------------------------------------- quadrant blocks: 2x2 pixels per cell
+# mask bits: top-left 8, top-right 4, bottom-left 2, bottom-right 1 -> glyph drawn in the foreground colour
+QUAD = " ▗▖▄▝▐▞▟▘▚▌▙▀▜▛█"
+_MASKS = list(range(1, 15))
+
+
+def _fit(px):
+    """Best two-colour split of a cell's four pixels: (glyph, fg, bg)."""
+    best = None
+    for mask in _MASKS:
+        on = [px[i] for i in range(4) if mask & (8 >> i)]
+        off = [px[i] for i in range(4) if not mask & (8 >> i)]
+        fg = tuple(sum(c[k] for c in on) // len(on) for k in range(3))
+        bg = tuple(sum(c[k] for c in off) // len(off) for k in range(3))
+        err = sum((c[k] - fg[k]) ** 2 for c in on for k in range(3)) + sum((c[k] - bg[k]) ** 2 for c in off for k in range(3))
+        if best is None or err < best[0]:
+            best = (err, QUAD[mask], fg, bg)
+            if err == 0:
+                break
+    return best[1:]
+
+
+@functools.lru_cache(maxsize=16)
+def cover_quads(path, cols, rows=None):
+    """The cover, sharpened, as cols x rows cells of quadrant blocks: [row][col] -> (glyph, fg, bg)."""
+    from PIL import Image, ImageFilter
+    rows = rows or cols // 2
+    im = _square(path).resize((cols * 2, rows * 2), Image.LANCZOS)
+    im = im.filter(ImageFilter.UnsharpMask(radius=1.2, percent=70, threshold=2))
+    px = im.load()
+    return [[_fit((px[2 * x, 2 * y], px[2 * x + 1, 2 * y], px[2 * x, 2 * y + 1], px[2 * x + 1, 2 * y + 1]))
+             for x in range(cols)] for y in range(rows)]
+
+
+@functools.lru_cache(maxsize=32)
+def render_quads(path, cols, rows):
+    """cover_quads as rich Text (the mini cover in the bar)."""
+    out = Text(no_wrap=True, overflow="crop")
+    for y, row in enumerate(cover_quads(path, cols, rows)):
+        for ch, fg, bg in row:
+            out.append(ch, Style(color=f"rgb{fg}", bgcolor=f"rgb{bg}"))
+        if y < rows - 1:
+            out.append("\n")
+    return out
+
+
+# ---------------------------------------------------------------- brand
+LOGO = os.path.join(os.path.dirname(__file__), "assets", "logo.png")
+
+
+@functools.lru_cache(maxsize=8)
+def glow_image(w, h):
+    """The app icon's backdrop at w x h pixels: deep violet with a pink glow up-left."""
+    from PIL import Image, ImageChops, ImageDraw, ImageFilter
+    im = Image.new("RGB", (w, h), (13, 11, 20))
+    d = ImageDraw.Draw(im)
+    for i in range(h):
+        t = i / max(1, h - 1)
+        d.line([(0, i), (w, i)], fill=(int(42 - 29 * t), int(18 - 7 * t), int(64 - 44 * t)))
+    blob = Image.new("RGB", (w, h), (0, 0, 0))
+    ImageDraw.Draw(blob).ellipse([w * 0.05, -h * 0.2, w * 0.6, h * 0.55], fill=(150, 40, 100))
+    blob = blob.filter(ImageFilter.GaussianBlur(max(3, w // 6)))
+    return ImageChops.add(im, blob)
+
+
+@functools.lru_cache(maxsize=8)
+def glow(cols, rows):
+    px = glow_image(cols, rows * 2).load()
+    return [[(px[x, 2 * y], px[x, 2 * y + 1]) for x in range(cols)] for y in range(rows)]
+
+
+def logo_rows(cols):
+    return max(1, round(cols * 58 / 132 / 2))
+
+
+@functools.lru_cache(maxsize=8)
+def logo_on_glow(cols, rows, x0, y0, lw):
+    """The gradient wordmark, lw cells wide at cell (x0, y0), blended into the glow backdrop of a cols x rows screen."""
+    from PIL import Image
+    lh = logo_rows(lw)
+    # the glow at quadrant resolution (2 px per cell each way), same picture as glow() draws
+    bg = glow_image(cols, rows * 2).resize((cols * 2, rows * 2), Image.BILINEAR)
+    region = bg.crop((x0 * 2, y0 * 2, (x0 + lw) * 2, (y0 + lh) * 2)).convert("RGBA")
+    src = Image.open(LOGO).convert("RGBA").resize(region.size, Image.LANCZOS)
+    im = Image.alpha_composite(region, src).convert("RGB")
+    px = im.load()
+    return [[_fit((px[2 * x, 2 * y], px[2 * x + 1, 2 * y], px[2 * x, 2 * y + 1], px[2 * x + 1, 2 * y + 1]))
+             for x in range(lw)] for y in range(lh)]

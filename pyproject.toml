@@ -14,5 +14,8 @@ dependencies = ["textual>=1.0", "yt-dlp[default]>=2025.10", "ytmusicapi>=1.8", "
 [project.scripts]
 hum = "hum.cli:main"
 
+[tool.setuptools.package-data]
+hum = ["assets/*.png"]
+
 [tool.setuptools.packages.find]
 where = ["src"]

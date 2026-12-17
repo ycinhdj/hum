@@ -161,7 +161,7 @@ class Bar(Widget):
         t3.append(left[:room].ljust(room), "grey70")
         t3.append(" " + right, "grey58")
         if tc:
-            thumb = art.render(a.covers[vid], tc, 4).split("\n")
+            thumb = art.render_quads(a.covers[vid], tc, 4).split("\n")
             for i, ln in enumerate(lines):
                 lines[i] = Text.assemble(thumb[i], "  ", ln, no_wrap=True, overflow="ellipsis")
         return Text("\n").join(lines)

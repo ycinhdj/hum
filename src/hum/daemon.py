@@ -295,7 +295,7 @@ class Daemon:
         pos = await self.c.get("time-pos", 0) if vid else 0
         return dict(vid=vid or "", title=m.get("title") or (await self.c.get("media-title", "") if vid else ""),
                     artist=m.get("sub", ""), album=m.get("album") or "", duration=self.duration or m.get("duration") or 0,
-                    position=pos or 0, playing=bool(vid) and not self.paused, art=(m.get("thumb") or (yt.vthumb(vid).replace("mqdefault", "hqdefault") if vid else "")))
+                    position=pos or 0, playing=bool(vid) and not self.paused, art=(await asyncio.to_thread(art.best_url, vid, m.get("thumb")) if vid else ""))
 
     async def broadcast(self):
         if not self.companions:

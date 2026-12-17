@@ -9,7 +9,7 @@ rm -rf "$OUT" && mkdir -p "$OUT/res" "$OUT/gen" "$OUT/classes" "$OUT/dex"
 
 aapt2 compile --dir res -o "$OUT/res.zip"
 aapt2 link -o "$OUT/base.apk" -I "$JAR" --manifest AndroidManifest.xml --java "$OUT/gen" \
-    --min-sdk-version 26 --target-sdk-version 36 --version-code 1 --version-name 0.1.0 "$OUT/res.zip"
+    --min-sdk-version 26 --target-sdk-version 36 --version-code 2 --version-name 0.2.0 "$OUT/res.zip"
 javac -nowarn -source 17 -target 17 -Xlint:-options -cp "$JAR" -d "$OUT/classes" \
     $(find src "$OUT/gen" -name '*.java')
 d8 --release --min-api 26 --lib "$JAR" --output "$OUT/dex" $(find "$OUT/classes" -name '*.class')

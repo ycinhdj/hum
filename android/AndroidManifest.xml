@@ -9,7 +9,8 @@
 
     <application
         android:label="hum"
-        android:icon="@drawable/ic_hum"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:usesCleartextTraffic="true">
 

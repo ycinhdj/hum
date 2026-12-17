@@ -1,3 +1,5 @@
+<p align="center"><img src="brand/banner.svg" alt="hum" width="100%"></p>
+
 # hum
 
 YouTube music in your terminal. Made for Termux and herdr, and it runs on any Linux box with mpv.

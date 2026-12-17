@@ -53,7 +53,15 @@ class Canvas:
 
     def bg_at(self, x, y):
         ch, fg, bg, _ = self.cells[y][x]
-        return _mix(fg, bg) if ch == "▀" else bg
+        return _mix(fg, bg) if ch in art.QUAD and ch != " " else bg
+
+    def glyphs(self, x0, y0, grid):
+        for dy, row in enumerate(grid):
+            y = y0 + dy
+            if 0 <= y < self.h:
+                for dx, (ch, fg, bg) in enumerate(row):
+                    if 0 <= x0 + dx < self.w:
+                        self.cells[y][x0 + dx] = [ch, fg, bg, False]
 
     def pixels(self, x0, y0, grid):
         for dy, row in enumerate(grid):
@@ -143,12 +151,16 @@ class Stage(Widget):
         a, st, vid, m, path = self._ctx()
         self.hits = []
         acc = a.accent
-        cv = Canvas(w, h, art.backdrop(path, w, h, 0.30 if self.mode == "lyrics" else 0.42) if path else None)
         if not vid:
-            cv.center(h // 2 - 1, "♪", acc, True)
-            cv.center(h // 2 + 1, "nothing playing", DIM)
-            cv.center(h // 2 + 2, "/ to search · enter to play", FAINT)
+            cv = Canvas(w, h, art.glow(w, h))
+            lw = max(12, min(w - 8, 44))
+            top = max(0, (h - art.logo_rows(lw) - 4) // 2)
+            logo = art.logo_on_glow(w, h, (w - lw) // 2, top, lw)
+            cv.glyphs((w - lw) // 2, top, logo)
+            cv.center(top + len(logo) + 2, "YouTube music in your terminal", SOFT)
+            cv.center(top + len(logo) + 3, "/ search · enter play · r radio", FAINT)
             return cv.render()
+        cv = Canvas(w, h, art.backdrop(path, w, h, 0.30 if self.mode == "lyrics" else 0.42) if path else None)
         if self.mode == "lyrics":
             self._lyrics(cv, a, st, vid, m, path, acc)
         else:
@@ -174,7 +186,7 @@ class Stage(Widget):
             tx, tw = 3, w - 6
             ty = cy + size // 2 + (1 if size else 0)
         if size and path:
-            cv.pixels(cx, cy, art.cover(path, size))
+            cv.glyphs(cx, cy, art.cover_quads(path, size))
             self.hits.append(("rect", cy, cy + size // 2, cx, cx + size, "toggle"))
         elif size:
             for y in range(cy, cy + size // 2):
@@ -262,7 +274,7 @@ class Stage(Widget):
         # header: small cover + title
         size = 8 if h >= 14 else 0
         if size and path:
-            cv.pixels(2, 1, art.cover(path, size))
+            cv.glyphs(2, 1, art.cover_quads(path, size))
         hx = 2 + size + 2 if size else 2
         cv.text(hx, 1 + (1 if size else 0), m.get("title") or st.get("media-title") or vid, WHITE, True, maxw=w - hx - 2)
         cv.text(hx, 2 + (1 if size else 0), m.get("sub") or "", acc, maxw=w - hx - 2)
