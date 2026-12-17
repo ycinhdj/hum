@@ -96,8 +96,8 @@ The mouse works too: click tabs, rows and the seek bar; click the chapter name t
 <p align="center"><img src="docs/android-card.png" alt="hum as the Android media card: cover, seek bar, and the ∞ autoplay and ⟲ repeat buttons" width="460"></p>
 
 **The widget** changes with its size. At 1×1 it shows the cover with a play button. At 2×2 the cover fills it, with the
-title. At 4×1 it is one row with the controls. At 4×2 it is a player card. Taller, it adds the **Up next** list with
-thumbnails: tap a song to play it. Everything is tinted with the cover's colour. The buttons are ∞ (radio autoplay),
+title (in a video with chapters: the chapter playing, and "14/40"). At 4×1 it is one row with the controls. At 4×2 it is a player card. Taller, it adds the **Up next** list with
+thumbnails (tap a song to play it), and a **Chapters** tab when the video has them. Everything is tinted with the cover's colour. The buttons are ∞ (radio autoplay),
 previous, play, next and ⟲ (repeat), as in the terminal, and a title or artist too long for the space scrolls.
 Long-press it, then **Settings**, to pick the background (the blurred cover, dark, or the cover's colour), its
 opacity, and whether to use the cover's colour at all. When hum isn't running, it keeps the last song; a tap on it
