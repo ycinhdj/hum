@@ -8,4 +8,6 @@
     android:initialLayout="@layout/w_card"
     android:previewLayout="@layout/w_card"
     android:previewImage="@mipmap/ic_launcher"
+    android:configure="com.ycinhdj.hum.WidgetSettings"
+    android:widgetFeatures="reconfigurable|configuration_optional"
     android:description="@string/widget_desc" />

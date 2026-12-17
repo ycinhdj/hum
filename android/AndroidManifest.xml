@@ -27,6 +27,18 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
+        <!-- the widget's settings: long-press the widget, Settings -->
+        <activity
+            android:name=".WidgetSettings"
+            android:exported="true"
+            android:label="hum widget"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.DeviceDefault.Wallpaper.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
         <receiver
             android:name=".Widget"
             android:label="hum"

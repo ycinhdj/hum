@@ -1,0 +1,26 @@
+package com.ycinhdj.hum;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+/** The widget's look, chosen in WidgetSettings: one set for all hum widgets. */
+final class Prefs {
+    static SharedPreferences p(Context c) {
+        return c.getSharedPreferences("look", 0);
+    }
+
+    /** cover (the blurred cover), dark, or colour (the cover's colour, darkened). */
+    static String style(Context c) {
+        return p(c).getString("style", "cover");
+    }
+
+    /** 0 (see-through) .. 100 (solid). */
+    static int opacity(Context c) {
+        return p(c).getInt("opacity", 100);
+    }
+
+    /** Colour the artist and buttons from the cover, or keep them white. */
+    static boolean accent(Context c) {
+        return p(c).getBoolean("accent", true);
+    }
+}

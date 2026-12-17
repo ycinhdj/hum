@@ -184,6 +184,36 @@ public class Widget extends AppWidgetProvider {
         return t <= 0 ? "" : t >= 3600 ? String.format("%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60) : String.format("%d:%02d", t / 60, t % 60);
     }
 
+    /** The background the user picked (Prefs): the blurred cover, plain dark, or the cover's colour, at an opacity.
+     *  The rounded base shape is tinted (keeping its corners); the cover and its shading fade with it. */
+    static void background(Context c, JSONObject s, Images img, RemoteViews v, int layout, boolean has, int coverColour) {
+        String style = Prefs.style(c);
+        int a = Math.round(Prefs.opacity(c) * 2.55f);
+        boolean full = layout != R.layout.w_tiny && layout != R.layout.w_square;   // the small ones are all cover
+        int base = style.equals("colour") ? darken(coverColour) : 0xFF17121F;
+        if (Build.VERSION.SDK_INT >= 31) {
+            v.setColorStateList(android.R.id.background, "setBackgroundTintList", ColorStateList.valueOf((base & 0xFFFFFF) | (a << 24)));
+        }
+        if (full) {
+            boolean cover = style.equals("cover") && img.blur != null && has;
+            if (cover) v.setImageViewBitmap(R.id.bg, img.blur);
+            v.setViewVisibility(R.id.bg, cover ? View.VISIBLE : View.GONE);
+            v.setInt(R.id.bg, "setImageAlpha", a);
+            v.setViewVisibility(R.id.scrim, cover ? View.VISIBLE : View.GONE);
+            v.setInt(R.id.scrim, "setImageAlpha", a);
+        } else {
+            v.setInt(R.id.scrim, "setImageAlpha", Math.max(a, 120));   // keep the text over the cover readable
+        }
+    }
+
+    static int darken(int c) {
+        float[] hsv = new float[3];
+        Color.colorToHSV(c, hsv);
+        hsv[2] = Math.min(hsv[2], 0.32f);
+        hsv[1] = Math.min(hsv[1], 0.75f);
+        return Color.HSVToColor(hsv);
+    }
+
     /** Only one line can scroll (the focused one): the title, unless it fits and the artist doesn't. */
     static int variant(Context c, JSONObject s, int layout, int widthDp) {
         int text;                                          // the text column's width in dp, per layout
@@ -212,7 +242,7 @@ public class Widget extends AppWidgetProvider {
         boolean has = !s.optString("vid", "").isEmpty();
         boolean live = s.optBoolean("connected", false);
         boolean playing = has && live && s.optBoolean("playing", false);
-        int accent = accent(s);
+        int accent = Prefs.accent(c) ? accent(s) : 0xFFFFFFFF;
 
         // text: the track, or what to do when there is none
         if (layout != R.layout.w_tiny) {
@@ -243,10 +273,7 @@ public class Widget extends AppWidgetProvider {
             if (layout == R.layout.w_tiny || layout == R.layout.w_square) v.setImageViewBitmap(R.id.cover_fill, img.fill);
             else v.setImageViewBitmap(R.id.cover, img.cover);
         }
-        if (layout != R.layout.w_tiny && layout != R.layout.w_square) {
-            if (img.blur != null && has) v.setImageViewBitmap(R.id.bg, img.blur);
-            else v.setInt(R.id.bg, "setBackgroundColor", 0xFF2A1840);
-        }
+        background(c, s, img, v, layout, has, accent(s));
 
         // controls: the play disc wears the cover's colour
         v.setInt(R.id.play_bg, "setColorFilter", accent);

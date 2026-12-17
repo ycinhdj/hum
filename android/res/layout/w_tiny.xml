@@ -1,6 +1,6 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@android:id/background" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/w_bg" android:clipToOutline="true">
     <ImageView android:id="@+id/cover_fill" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:src="@mipmap/ic_launcher" />
-    <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/w_scrim_bottom" android:scaleType="fitXY" />
+    <ImageView android:id="@+id/scrim" android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/w_scrim_bottom" android:scaleType="fitXY" />
     <FrameLayout android:id="@+id/play" android:layout_width="34dp" android:layout_height="34dp" android:layout_gravity="center">
             <ImageView android:id="@+id/play_bg" android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/w_circle" />
             <ImageView android:id="@+id/play_icon" android:layout_width="18dp" android:layout_height="18dp" android:layout_gravity="center" android:src="@drawable/w_play" android:tint="#FF111111" />
