@@ -52,7 +52,7 @@ public class HumService extends Service {
     static final int PORT = 47811;
     static final String CHANNEL = "playback";
     static final int NOTE = 1, CHAPTERS_NOTE = 2;
-    static final String CHAPTERS_CHANNEL = "chapters";
+    static final String CHAPTERS_CHANNEL = "chapters2";   // "chapters" was silent-section; this one sorts under the card
     String chapterSig = "";
     int chapterNow = -1, chapterCount = 0;
     int chapterLevel = 0;                                  // 0 full; 1 no widths; 2 no bar; 3 plain: what Android accepts
@@ -104,9 +104,15 @@ public class HumService extends Service {
         NotificationChannel ch = new NotificationChannel(CHANNEL, "Playback", NotificationManager.IMPORTANCE_LOW);
         ch.setShowBadge(false);
         nm.createNotificationChannel(ch);
-        NotificationChannel cc = new NotificationChannel(CHAPTERS_CHANNEL, "Chapters", NotificationManager.IMPORTANCE_LOW);
+        // default importance, so it sorts above the silent ones (Termux's) right under the media card;
+        // no sound, no vibration, and only alerts once: it never makes a noise or pops up
+        NotificationChannel cc = new NotificationChannel(CHAPTERS_CHANNEL, "Chapters", NotificationManager.IMPORTANCE_DEFAULT);
         cc.setDescription("The chapters of the video playing, to tap, under the media card");
         cc.setShowBadge(false);
+        cc.setSound(null, null);
+        cc.enableVibration(false);
+        cc.enableLights(false);
+        nm.deleteNotificationChannel("chapters");
         nm.createNotificationChannel(cc);
 
         session = new MediaSession(this, "hum");
@@ -333,7 +339,9 @@ public class HumService extends Service {
             nb.setContentText(by.isEmpty() ? title : by);
         }
         Notification n = nb
-                .setOngoing(j.optBoolean("playing"))
+                .setOngoing(true)
+                .setCategory(Notification.CATEGORY_TRANSPORT)
+                .setPriority(Notification.PRIORITY_DEFAULT)
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false)
                 .setColor(accent)
