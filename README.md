@@ -20,7 +20,7 @@ YouTube music in your terminal. Made on Termux, and it runs on any Linux box wit
   last track starts, its radio is appended, minus anything you just heard.
 - **Synced lyrics** (YouTube Music's own, then [LRCLIB](https://lrclib.net)), scrolling with the song.
 - **Most replayed**: YouTube's heatmap drawn over the seek bar; `m` jumps to the peak.
-- **Chapters**: marked on the seek bar; `c` lists them, `L` loops one (handy for long mixes), or repeats the track.
+- **Chapters**: marked on the seek bar, with their own tab (`6` or `c`): enter plays one, `l` or a tap on ⟲ loops it; `L` cycles the loop between chapter, track and off.
 - **SponsorBlock**: skips the non-music parts of music videos (intros, talking). The lookup sends only a 4-character
   hash prefix, never the video id.
 - **Keeps playing** when you close it: playback lives in a background mpv. Quit and reopen, or drive it from the shell.
@@ -75,7 +75,7 @@ hum quit                     # stop the music and the background player
 | `n` / `a` | play next / add to the queue (works on albums and playlists too) |
 | `P` / `A` | play all / add all from the page |
 | `r` / `R` | radio from the song / autoplay radio on or off |
-| `c` · `L` · `m` | chapters · loop chapter or track · jump to the most replayed part |
+| `c` · `L` · `m` | chapters tab · loop chapter or track · jump to the most replayed part |
 | queue: `d` `J` `K` `s` `C` | remove · move down / up · shuffle upcoming · clear |
 | `q` / `Q` | close (music keeps playing) / stop everything |
 

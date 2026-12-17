@@ -12,7 +12,6 @@ from textual import events, on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
-from textual.screen import ModalScreen
 from textual.suggester import Suggester
 from textual.widget import Widget
 from textual.widgets import ContentSwitcher, Footer, Input, OptionList, Static
@@ -23,7 +22,7 @@ from .stage import Stage
 
 ICON = dict(video="♪", album="◉", artist="☻", playlist="≡", channel="▣")
 SPARK = " ▁▂▃▄▅▆▇█"
-TABS = [("browse", "search"), ("queue", "queue"), ("now", "now"), ("lyrics", "lyrics"), ("history", "history")]
+TABS = [("browse", "search"), ("queue", "queue"), ("now", "now"), ("lyrics", "lyrics"), ("history", "history"), ("chapters", "chapters")]
 
 
 def rgb(c):
@@ -207,44 +206,13 @@ class Bar(Widget):
             a.show("now")
 
 
-class Chapters(ModalScreen):
-    DEFAULT_CSS = """
-    Chapters { align: center middle; }
-    Chapters > OptionList { width: 90%; max-width: 80; height: auto; max-height: 80%; border: round magenta; }
-    """
-    BINDINGS = [Binding("escape,c,q", "dismiss", "close"), Binding("l", "loop", "loop chapter")]
+class ChapterList(OptionList):
+    """The chapters tab's list; a press on the ⟲ column at the left loops that chapter instead of playing it."""
 
-    def __init__(self, chapters, current, looping=False):
-        super().__init__()
-        self.chapters, self.current, self.looping = chapters, current, looping
+    loop_press = False
 
-    def compose(self):
-        acc = rgb(ACCENT)
-        rows = []
-        for i, c in enumerate(self.chapters):
-            now = i == self.current
-            mark = ("⟲ " if self.looping else "▶ ") if now else "  "
-            rows.append(Option(Text.assemble((mark, "bold " + acc), (f"{fmt(c['start'])}  ", "grey50"),
-                                             (c["title"], "bold " + acc if now else ""), (f"  {fmt(c['end'] - c['start'])}", "grey42"))))
-        ol = OptionList(*rows)
-        ol.border_title = f"{len(self.chapters)} chapters · enter play · l loop"
-        yield ol
-
-    def on_mount(self):
-        if isinstance(self.current, int) and self.current >= 0:
-            self.query_one(OptionList).highlighted = self.current
-
-    @on(OptionList.OptionSelected)
-    def jump(self, ev):
-        for c in chapters.jump(self.chapters, ev.option_index):
-            self.app.cmd(*c)
-        self.dismiss()
-
-    def action_loop(self):
-        i = self.query_one(OptionList).highlighted
-        if i is not None:
-            self.app.loop_chapter(i, toggle=True)
-        self.dismiss()
+    def on_mouse_down(self, ev: events.MouseDown):
+        self.loop_press = ev.x < 4
 
 
 class HumApp(App):
@@ -256,7 +224,7 @@ class HumApp(App):
     Screen { background: $background; }
     Tabs { height: 1; padding: 0 0; }
     ContentSwitcher { height: 1fr; }
-    #browse, #queue, #history { layout: vertical; }
+    #browse, #queue, #history, #chapters { layout: vertical; }
     #search { border-title-color: $hum-accent; border-subtitle-color: $hum-accent 70%; border: round $hum-accent 50%; height: 3; margin: 0 0; }
     #search:focus { border: round magenta; }
     .head { height: 1; padding: 0 1; color: $text-muted; text-wrap: nowrap; text-overflow: ellipsis; }
@@ -276,6 +244,7 @@ class HumApp(App):
         Binding("3", "show('now')", "now", show=False),
         Binding("4", "show('lyrics')", "lyrics", show=False),
         Binding("5", "show('history')", "history", show=False),
+        Binding("6", "show('chapters')", "chapters", show=False),
         Binding("tab", "cycle_tab", "tab", show=False, priority=True),
         Binding("left", "seek(-10)", "-10s", show=False),
         Binding("right", "seek(10)", "+10s", show=False),
@@ -325,6 +294,9 @@ class HumApp(App):
             with Vertical(id="history"):
                 yield Static("recently played · enter play · a add · n next · r radio", classes="head")
                 yield OptionList(id="history-list")
+            with Vertical(id="chapters"):
+                yield Static(classes="head", id="chapters-head")
+                yield ChapterList(id="chapter-list")
         yield Bar()
         yield Footer(compact=True, show_command_palette=False)
 
@@ -371,6 +343,8 @@ class HumApp(App):
         if name in ("chapter-list",):
             self.dirty.add("now")
             self.refresh_bindings()
+        if name in ("chapter-list", "chapter", "ab-loop-a", "loop-file", "duration"):
+            self.dirty.add("chapters")
         self.dirty.add("bar")
 
     def on_time(self, _, value):
@@ -384,6 +358,8 @@ class HumApp(App):
             self.query_one(f"#{cur}", Stage).refresh()
         if "queue" in self.dirty:
             self.fill_queue()
+        if "chapters" in self.dirty:
+            self.fill_chapters()
         if "now" in self.dirty:
             self.set_accent()
         self.dirty.clear()
@@ -448,7 +424,7 @@ class HumApp(App):
     def show(self, key):
         self.query_one(ContentSwitcher).current = key
         self.query_one(Tabs).render_tabs(key)
-        target = dict(browse="#results", queue="#queue-list", history="#history-list").get(key)
+        target = dict(browse="#results", queue="#queue-list", history="#history-list", chapters="#chapter-list").get(key)
         if key == "history":
             self.fill_history()
         self.query_one(Bar).display = key not in ("now", "lyrics")
@@ -472,6 +448,7 @@ class HumApp(App):
             ACCENT = "#%02x%02x%02x" % acc
             self.refresh_css(animate=False)
             self.fill_queue()
+            self.fill_chapters()
 
     def up_next(self):
         pos, pl = self.st.get("playlist-pos"), self.st.get("playlist") or []
@@ -667,6 +644,12 @@ class HumApp(App):
                 asyncio.create_task(self.shuffle_upcoming())
             else:
                 handled = False
+        elif lid == "chapter-list":
+            i = f.highlighted
+            if key == "l" and i is not None:
+                self.loop_chapter(i, toggle=True)
+            else:
+                handled = False
         else:
             handled = False
         if handled:
@@ -790,12 +773,46 @@ class HumApp(App):
         return True
 
     def action_chapters(self):
+        self.show("chapters")
+
+    def fill_chapters(self):
+        ol = self.query_one("#chapter-list", ChapterList)
         chs = self.chapter_list()
-        if not chs:
-            self.notify("no chapters in this track", timeout=2)
-            return
         cur = self.st.get("chapter")
-        self.push_screen(Chapters(chs, cur if isinstance(cur, int) else -1, chapters.mode(self.st.get("loop-file"), self.st.get("ab-loop-a")) == "chapter"))
+        cur = cur if isinstance(cur, int) else -1
+        looping = chapters.mode(self.st.get("loop-file"), self.st.get("ab-loop-a")) == "chapter"
+        acc = rgb(self.accent)
+        w = len(str(len(chs)))
+        opts = []
+        for i, c in enumerate(chs):
+            now = i == cur
+            lit = now and looping
+            opts.append(Option(Text.assemble(
+                (" ⟲  ", "bold " + acc if lit else "grey35"),
+                ("▶ " if now else "  ", "bold " + acc),
+                (f"{i + 1:>{w}}  ", "grey50"), (f"{fmt(c['start'])}  ", "grey50"),
+                (c["title"], "bold " + acc if now else ""), (f"  {fmt(c['end'] - c['start'])}", "grey42"))))
+        keep = ol.highlighted
+        ol.clear_options()
+        ol.add_options(opts)
+        if chs:
+            ol.highlighted = keep if keep is not None and keep < len(chs) and self.focused is ol else max(cur, 0)
+        title = (self.meta.get(self.st.get("vid")) or {}).get("title") or self.st.get("media-title") or ""
+        if chs:
+            head = f"{len(chs)} chapters · {'looping ' + str(cur + 1) + ' · ' if looping and cur >= 0 else ''}enter play · l or ⟲ loop · L loop mode"
+        else:
+            head = "this track has no chapters" + (f" · {title}" if title else "")
+        self.query_one("#chapters-head", Static).update(Text(head, "grey50"))
+
+    @on(OptionList.OptionSelected, "#chapter-list")
+    def chapter_selected(self, ev):
+        ol = self.query_one("#chapter-list", ChapterList)
+        if ol.loop_press:
+            ol.loop_press = False
+            self.loop_chapter(ev.option_index, toggle=True)
+            return
+        for c in chapters.jump(self.chapter_list(), ev.option_index):
+            self.cmd(*c)
 
     def loop_chapter(self, i, toggle=False):
         chs = self.chapter_list()
