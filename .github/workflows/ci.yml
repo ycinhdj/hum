@@ -92,7 +92,7 @@ jobs:
               cp -r /src/dist ~/dist && cp /src/install.sh ~/
               # the main repo, not a random mirror (mirrors fail mid-sync); retry for transient errors
               echo "deb https://packages-cf.termux.dev/apt/termux-main stable main" > "$PREFIX/etc/apt/sources.list"
-              rm -rf "$PREFIX/etc/termux/chosen_mirrors" "$PREFIX/etc/termux/mirrors" 2>/dev/null || true
+              ln -sfn "$PREFIX/etc/termux/mirrors/default" "$PREFIX/etc/termux/chosen_mirrors"   # pkg: the same main repo
               for i in 1 2 3; do apt-get update -q && break; sleep 10; done
               yes | apt-get -yq -o Dpkg::Options::=--force-confnew upgrade >/dev/null
               HUM_DIST=~/dist HUM_NO_APP=1 sh ~/install.sh
