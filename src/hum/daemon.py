@@ -10,6 +10,7 @@ The daemon exits when mpv does (`hum quit`).
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import json
 import os
 import shutil
@@ -447,4 +448,11 @@ def _tail(path, n):
 
 
 def main():
+    # one daemon per user, like a server: a second `hum daemon` (two hums started at once) just leaves
+    lock = open(paths.state("daemon.lock"), "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("hum daemon: already running", flush=True)
+        return
     asyncio.run(Daemon().run())
