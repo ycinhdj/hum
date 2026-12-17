@@ -474,6 +474,13 @@ class Daemon:
         subprocess.Popen(["termux-wake-lock" if on else "termux-wake-unlock"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     async def notify(self):
+        try:
+            await self._notify()
+        except subprocess.TimeoutExpired as e:             # Termux:API answers slowly now and then: try next time
+            self.notify_line = None
+            print(f"hum daemon: {e.cmd[0]} timed out", flush=True)
+
+    async def _notify(self):
         if not self.has_api or not self.cfg["notification"]:
             return
         await asyncio.sleep(0.3)                           # coalesce bursts (path + pause + meta)
