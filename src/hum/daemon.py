@@ -589,6 +589,20 @@ def _tail(path, n):
         return []
 
 
+def wait_gone(timeout=15):
+    """After `quit`: wait until the daemon has finished exiting (its lock is free), so a restart starts clean."""
+    end = time.monotonic() + timeout
+    with open(paths.state("daemon.lock"), "w") as lock:
+        while time.monotonic() < end:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(lock, fcntl.LOCK_UN)
+                return True
+            except BlockingIOError:
+                time.sleep(0.2)
+    return False
+
+
 def main():
     # one daemon per user, like a server: a second `hum daemon` (two hums started at once) just leaves
     # (wait a little: right after `hum quit` the old daemon may still be exiting and holding the lock)

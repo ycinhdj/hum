@@ -105,6 +105,7 @@ def main(argv=None):
     if cmd == "quit":
         if daemon.running():
             mpv.Client().command("quit")
+            daemon.wait_gone()                             # so `hum quit; hum play` restarts cleanly
         return
     if cmd in ("status", "queue") and not daemon.running():
         print("hum is not running")
