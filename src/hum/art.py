@@ -233,3 +233,69 @@ def logo_on_glow(cols, rows, x0, y0, lw):
     px = im.load()
     return [[_fit((px[2 * x, 2 * y], px[2 * x + 1, 2 * y], px[2 * x, 2 * y + 1], px[2 * x + 1, 2 * y + 1]))
              for x in range(lw)] for y in range(lh)]
+
+
+def _font(size):
+    from PIL import ImageFont
+    for f in ("/system/fonts/Roboto-Regular.ttf", "/system/fonts/DroidSans.ttf",
+              "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "DejaVuSans.ttf"):
+        try:
+            return ImageFont.truetype(f, size)
+        except OSError:
+            pass
+    return ImageFont.load_default(size)
+
+
+def now_card(path, pos, dur, heat=None, colour=None):
+    """The picture for the Termux:API notification (it can't show a seek bar or a small cover, only one picture):
+    a wide card with the blurred cover behind, the cover small on the left, and the progress over the 'most replayed'
+    heatmap in the cover's colour. Written atomically; returns its path."""
+    from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
+    S = 2                                                  # drawn at 2x, then scaled down: smooth edges
+    W, H = 1080 * S, 360 * S
+    sq = _square(path)
+    colour = colour or accent(path)
+    bg = sq.resize((W, W), Image.BILINEAR).crop((0, (W - H) // 2, W, (W + H) // 2)).filter(ImageFilter.GaussianBlur(40 * S))
+    bg = ImageEnhance.Brightness(ImageEnhance.Color(bg).enhance(1.3)).enhance(0.42)
+    # the cover, rounded, with a soft shadow
+    c, x0, y0 = 280 * S, 40 * S, 40 * S
+    shadow = Image.new("L", (W, H), 0)
+    ImageDraw.Draw(shadow).rounded_rectangle([x0, y0 + 10 * S, x0 + c, y0 + c + 10 * S], 28 * S, fill=150)
+    bg = Image.composite(Image.new("RGB", (W, H)), bg, shadow.filter(ImageFilter.GaussianBlur(18 * S)))
+    mask = Image.new("L", (c, c), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, c - 1, c - 1], 28 * S, fill=255)
+    bg.paste(sq.resize((c, c), Image.LANCZOS), (x0, y0), mask)
+    d = ImageDraw.Draw(bg, "RGBA")                         # RGBA ink on an RGB image: translucent fills blend
+    # the right side: heatmap, progress line and knob, times
+    left, right = 360 * S, 1040 * S
+    frac = max(0.0, min(1.0, pos / dur)) if dur else 0.0
+    base, hh = 244 * S, 80 * S
+    if heat:
+        n, span = len(heat), right - left
+        for i, v in enumerate(heat):
+            xa, xb = left + span * i // n, left + span * (i + 1) // n - S
+            on = (i + 0.5) / n <= frac
+            d.rectangle([xa, base - 6 * S - max(2 * S, int(hh * v)), xb, base - 6 * S], fill=(*colour, 120) if on else (255, 255, 255, 34))
+    y = base + 8 * S
+    d.rounded_rectangle([left, y - 3 * S, right, y + 3 * S], 3 * S, fill=(255, 255, 255, 64))
+    xk = left + int((right - left) * frac)
+    d.rounded_rectangle([left, y - 3 * S, max(left + 6 * S, xk), y + 3 * S], 3 * S, fill=(*colour, 255))
+    d.ellipse([xk - 9 * S, y - 9 * S, xk + 9 * S, y + 9 * S], fill=(255, 255, 255, 255))
+    f = _font(42 * S)
+    fmt = lambda s: f"{int(s) // 60}:{int(s) % 60:02d}"
+    d.text((left, y + 16 * S), fmt(pos), font=f, fill=(255, 255, 255, 210))
+    if dur:
+        d.text((right, y + 16 * S), "-" + fmt(max(0, dur - pos)), font=f, fill=(255, 255, 255, 150), anchor="ra")
+    # the logo, top right
+    try:
+        logo = Image.open(LOGO).convert("RGBA")
+        lw = 120 * S
+        logo = logo.resize((lw, lw * logo.height // logo.width), Image.LANCZOS)
+        logo.putalpha(logo.getchannel("A").point(lambda a: a * 0.85))
+        bg.paste(logo, (right - lw, 44 * S), logo)
+    except OSError:
+        pass
+    out = paths.cache("notify", "card.png")
+    bg.resize((W // S, H // S), Image.LANCZOS).save(out + ".tmp", "PNG")
+    os.replace(out + ".tmp", out)
+    return out

@@ -105,6 +105,7 @@ class Daemon:
         self.has_api = bool(shutil.which("termux-notification"))
         self.saved_t = 0.0
         self.woke_at = 0.0
+        self.card_step = -1
         self.accents = {}
         self.paused_at = time.monotonic()
         self.companions = set()                            # connected Android companion apps (stream writers)
@@ -202,6 +203,9 @@ class Daemon:
     def on_time(self, _, t):
         if t is None or not self.vid:
             return
+        if int(t // 15) != self.card_step and not self.companions:   # move the fallback notification's progress
+            self.card_step = int(t // 15)
+            self.spawn(self.notify())
         if abs(t - self.saved_t) >= 10:
             self.saved_t = t
             self.spawn(self.save())
@@ -481,14 +485,16 @@ class Daemon:
             line = None
         else:
             m = await self.meta(self.vid)
-            line = (self.vid, m.get("title") or await self.c.get("media-title", ""), m.get("sub", ""), self.paused, m.get("thumb"))
+            pos = await self.c.get("time-pos", 0) or 0
+            line = (self.vid, m.get("title") or await self.c.get("media-title", ""), m.get("sub", ""), self.paused, m.get("thumb"),
+                    int(pos // 15))                    # the card's progress: redrawn every 15 s
         if line == self.notify_line:
             return
         self.notify_line = line
         if line is None:
             await asyncio.to_thread(subprocess.run, ["termux-notification-remove", NOTE_ID], timeout=10)
             return
-        vid, title, sub, paused, thumb = line
+        vid, title, sub, paused, thumb, _ = line
         # Termux:API can't make a real media card (no media session: that is the companion's job). With a cover it
         # draws a big picture, which hides media buttons, so the controls are plain buttons under the picture.
         # Each runs `hum` against this daemon's own socket.
@@ -498,11 +504,17 @@ class Daemon:
         args = ["termux-notification", "--id", NOTE_ID, "--ongoing", "--alert-once", "--priority", "low",
                 "--icon", "music_note", "--title", title or vid, "--content", ("Paused · " if paused else "") + line2,
                 "--button1", "⏮\ufe0e  Prev", "--button1-action", f"{hum} prev",
-                "--button2", "▶\ufe0e  Play" if paused else "⏸\ufe0e  Pause", "--button2-action", f"{hum} {'play' if paused else 'pause'}",
+                "--button2", "►  Play" if paused else "❚❚  Pause", "--button2-action", f"{hum} {'play' if paused else 'pause'}",
                 "--button3", "Next  ⏭\ufe0e", "--button3-action", f"{hum} next",
                 "--action", "am start -n com.termux/.app.TermuxActivity >/dev/null 2>&1"]
         img = await asyncio.to_thread(art.fetch, vid, thumb)
         if img:
+            try:                                           # a wide card: small cover, progress over the heatmap
+                dur = self.duration or m.get("duration") or 0
+                heat = (await asyncio.to_thread(yt.media, vid) or {}).get("heatmap")
+                img = await asyncio.to_thread(art.now_card, img, pos, dur, heat)
+            except Exception as e:
+                print("hum daemon: notification card:", e, flush=True)
             args += ["--image-path", img]
         await asyncio.to_thread(subprocess.run, args, timeout=15, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
