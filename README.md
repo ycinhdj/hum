@@ -2,23 +2,11 @@
 
 <p align="center"><a href="https://github.com/ycinhdj/hum/actions/workflows/ci.yml"><img src="https://github.com/ycinhdj/hum/actions/workflows/ci.yml/badge.svg" alt="ci"></a> <a href="https://github.com/ycinhdj/hum/releases/latest"><img src="https://img.shields.io/github/v/release/ycinhdj/hum?color=a855f7" alt="release"></a></p>
 
+<p align="center"><img src="docs/hero.png" alt="hum: synced lyrics, the player and search, playing Massive Attack's Teardrop" width="100%"></p>
+
 # hum
 
-YouTube music in your terminal. Made for Termux and herdr, and it runs on any Linux box with mpv.
-
-```
- hum   1 search   2 queue   3 now   4 history
- ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ One More Time (Radio Edit)
- ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ Daft Punk
- ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ most replayed ≈ 1:05  (m)
-                    One more time, we're gonna celebrate
-                   Oh yeah, alright, don't stop the dancing
-────────────────────────────────────────────────────────────
- ▶ One More Time (Radio Edit)  Daft Punk
- █▆▆▆▆▆▇▇▇▇▇▇▇▆▆▆▅▅▅▅▅▄▄▄▄▄▄▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▂▂▁▁▁▁
- ━━━━━●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- 0:29 / 5:20                        ∞ radio  vol 30  3/16
-```
+YouTube music in your terminal. Made on Termux, and it runs on any Linux box with mpv.
 
 - **A real player screen**: the cover, blurred and darkened, fills the background. A large cover sits on top, with the
   title, seek bar and buttons drawn over it, all tinted by an accent colour taken from the artwork (it changes with
@@ -93,6 +81,8 @@ hum quit                     # stop the music and the background player
 The mouse works too: click tabs, rows and the seek bar.
 
 ## Android companion app
+
+<p align="center"><img src="docs/android-card.png" alt="hum as the Android media card" width="560"></p>
 
 Termux can't register a media session, so `android/` holds a tiny app (one service, plain Java, no Gradle) that can.
 The daemon serves line-JSON state on `127.0.0.1:47811` and launches the app with `am start`. The app mirrors that

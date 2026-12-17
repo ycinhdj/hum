@@ -79,21 +79,37 @@ class SearchInput(Input):
 
 
 class Tabs(Static):
+    """The tab strip; on narrow screens it drops the numbers, then the badge."""
+
+    def layout_for(self, width):
+        full = 5 + sum(len(label) + 5 for _, label in TABS)
+        if width >= full:
+            return True, True
+        if width >= full - 2 * len(TABS):
+            return True, False
+        return False, False
+
     def render_tabs(self, current):
-        t = Text(no_wrap=True, overflow="crop")
         acc = rgb(self.app.accent)
-        t.append(" hum ", "bold black on " + acc)
+        badge, numbers = self.layout_for(self.size.width or 80)
+        t = Text(no_wrap=True, overflow="crop")
+        if badge:
+            t.append(" hum ", "bold black on " + acc)
         for i, (key, label) in enumerate(TABS):
-            on_ = key == current
             t.append(" ")
-            t.append(f" {i + 1} {label} ", f"bold black on {acc}" if on_ else "grey62")
+            text = f" {i + 1} {label} " if numbers else f" {label} "
+            t.append(text, f"bold black on {acc}" if key == current else "grey62")
         self.update(t)
 
+    def on_resize(self):
+        self.render_tabs(self.app.query_one(ContentSwitcher).current)
+
     def on_click(self, ev: events.Click):
-        x = 6
+        badge, numbers = self.layout_for(self.size.width)
+        x = 5 if badge else 0
         for key, label in TABS:
-            w = len(label) + 4
-            if x <= ev.x < x + w:
+            w = len(label) + (4 if numbers else 2)
+            if x + 1 <= ev.x < x + 1 + w:
                 self.app.show(key)
                 return
             x += w + 1
@@ -102,7 +118,7 @@ class Tabs(Static):
 class Bar(Widget):
     """The mini player under the lists: cover, title, most-replayed sparkline, seek bar, status line."""
 
-    DEFAULT_CSS = "Bar { height: 5; padding: 0 1; }"
+    DEFAULT_CSS = "Bar { height: 5; padding: 0 1; text-wrap: nowrap; text-overflow: ellipsis; }"
     THUMB = 8
 
     def thumb_cols(self):
@@ -220,7 +236,8 @@ class Chapters(ModalScreen):
 class HumApp(App):
     TITLE = "hum"
     CSS = """
-    Screen { background: $background; }
+    Screen { background: $background; scrollbar-color: rgb(168,85,247) 60%; scrollbar-color-hover: rgb(168,85,247);
+             scrollbar-color-active: rgb(255,95,162); scrollbar-background: $background; scrollbar-size-vertical: 1; }
     Tabs { height: 1; padding: 0 0; }
     ContentSwitcher { height: 1fr; }
     #browse, #queue, #history { layout: vertical; }
@@ -229,6 +246,8 @@ class HumApp(App):
     .head { height: 1; padding: 0 1; color: $text-muted; text-wrap: nowrap; text-overflow: ellipsis; }
     OptionList { height: 1fr; border: none; padding: 0 0; background: $background; text-wrap: nowrap; text-overflow: ellipsis; }
     OptionList:focus { border: none; }
+    OptionList > .option-list--option-highlighted { background: rgb(168,85,247) 30%; text-style: none; }
+    OptionList:focus > .option-list--option-highlighted { background: rgb(168,85,247) 45%; }
     Bar { border-top: solid rgb(230,80,160); height: 5; }
     """
     BINDINGS = [

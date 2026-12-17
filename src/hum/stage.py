@@ -286,7 +286,7 @@ class Stage(Widget):
         for i in range(bw):
             cv.text(2 + i, h - 1, "━", acc if i <= frac * bw else FAINT)
         self.hits.append(("seek", h - 1, h, 2, 2 + bw))
-        area = h - 1 - top - 1
+        area = h - 1 - top - 2                             # keep the source credit's row free
         lyr = a.lyrics.get(vid)
         tw = min(w - 6, 72)
         if lyr is None:
