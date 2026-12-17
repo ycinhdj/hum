@@ -55,6 +55,8 @@ public class HumService extends Service {
     static final String CHAPTERS_CHANNEL = "chapters";
     String chapterSig = "";
     int chapterNow = -1, chapterCount = 0;
+    int chapterLevel = 0;                                  // 0 full; 1 no widths; 2 no bar; 3 plain: what Android accepts
+    JSONObject chapterState;
 
     final Handler main = new Handler(Looper.getMainLooper());
     MediaSession session;
@@ -242,7 +244,20 @@ public class HumService extends Service {
                         pos, playing ? 1f : 0f, SystemClock.elapsedRealtime())
                 .build());
         nm.notify(NOTE, build());
-        chapters(j);
+        try {
+            chapters(j);
+        } catch (Throwable e) {                            // never take the media card down with it; say what broke
+            report(e);
+        }
+    }
+
+    void report(Throwable e) {
+        java.io.StringWriter w = new java.io.StringWriter();
+        e.printStackTrace(new java.io.PrintWriter(w));
+        String t = w.toString();
+        nm.notify(3, new Notification.Builder(this, CHAPTERS_CHANNEL).setSmallIcon(R.drawable.ic_hum)
+                .setContentTitle("hum: chapters error").setContentText(t.length() > 1500 ? t.substring(0, 1500) : t)
+                .setStyle(new Notification.BigTextStyle().bigText(t.length() > 1500 ? t.substring(0, 1500) : t)).build());
     }
 
     /** Under the media card (which can't show them): the video's chapters as a bar of segments as wide as
@@ -257,6 +272,7 @@ public class HumService extends Service {
         String sig = show ? j.optString("vid") + cur + lm + j.optBoolean("playing") + j.optString("accent") : "";
         if (sig.equals(chapterSig)) return;
         chapterSig = sig;
+        chapterState = j;
         if (!show) {
             nm.cancel(CHAPTERS_NOTE);
             return;
@@ -283,7 +299,8 @@ public class HumService extends Service {
                 JSONObject c = chs.optJSONObject(k);
                 boolean last = k == n - 1;
                 RemoteViews seg = new RemoteViews(getPackageName(), last ? R.layout.n_seg_last : R.layout.n_seg);
-                if (!last && Build.VERSION.SDK_INT >= 31) {
+                if (chapterLevel >= 2) break;
+                if (!last && chapterLevel == 0 && Build.VERSION.SDK_INT >= 31) {
                     double w = (c.optDouble("end", 0) - c.optDouble("start", 0)) / dur * barPx;
                     seg.setViewLayoutWidth(R.id.seg, (float) Math.max(3 * dm.density, w), android.util.TypedValue.COMPLEX_UNIT_PX);
                 }
@@ -301,12 +318,19 @@ public class HumService extends Service {
         big.setInt(R.id.ch_prev, "setColorFilter", 0xFF9A9A9A);
         big.setInt(R.id.ch_next, "setColorFilter", 0xFF9A9A9A);
         big.setInt(R.id.ch_loop, "setColorFilter", lm.equals("chapter") ? accent : 0xFF9A9A9A);
-        Notification n = new Notification.Builder(this, CHAPTERS_CHANNEL)
+        Notification.Builder nb = new Notification.Builder(this, CHAPTERS_CHANNEL)
                 .setSmallIcon(R.drawable.ic_hum)
-                .setContentTitle(head)
-                .setStyle(new Notification.DecoratedCustomViewStyle())
-                .setCustomContentView(small)
-                .setCustomBigContentView(big)
+                .setContentTitle((chapterLevel > 0 ? "[v" + chapterLevel + "] " : "") + head);
+        if (chapterLevel < 3) {
+            if (chapterLevel > 0) {
+                small.setTextViewText(R.id.ch_name, "[v" + chapterLevel + "] " + head);
+                big.setTextViewText(R.id.ch_name, "[v" + chapterLevel + "] " + head);
+            }
+            nb.setStyle(new Notification.DecoratedCustomViewStyle()).setCustomContentView(small).setCustomBigContentView(big);
+        } else {
+            nb.setContentText(by.isEmpty() ? title : by);
+        }
+        Notification n = nb
                 .setOngoing(j.optBoolean("playing"))
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false)
@@ -316,7 +340,22 @@ public class HumService extends Service {
                 .setContentIntent(session.getController().getSessionActivity())
                 .build();
         nm.notify(CHAPTERS_NOTE, n);
+        main.postDelayed(chapterCheck, 3000);
     }
+
+    /** Android drops a custom notification it can't draw, silently: check it is there, else try a simpler one. */
+    final Runnable chapterCheck = () -> {
+        if (chapterSig.isEmpty() || chapterState == null || chapterLevel >= 3 || !nm.areNotificationsEnabled()) return;
+        for (android.service.notification.StatusBarNotification sb : nm.getActiveNotifications())
+            if (sb.getId() == CHAPTERS_NOTE) return;
+        chapterLevel++;
+        chapterSig = "";
+        try {
+            chapters(chapterState);
+        } catch (Throwable e) {
+            report(e);
+        }
+    };
 
     void publishMeta() {
         MediaMetadata.Builder m = new MediaMetadata.Builder()
