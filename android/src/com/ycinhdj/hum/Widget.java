@@ -189,8 +189,9 @@ public class Widget extends AppWidgetProvider {
 
         // text: the track, or what to do when there is none
         if (layout != R.layout.w_tiny) {
-            v.setTextViewText(R.id.title, has ? s.optString("title") : "hum");
-            v.setTextViewText(R.id.artist, has ? s.optString("artist") : live ? "Nothing playing" : "Start hum in Termux");
+            String[] ta = feat(s.optString("title"), s.optString("artist"));
+            v.setTextViewText(R.id.title, has ? ta[0] : "hum");
+            v.setTextViewText(R.id.artist, has ? ta[1] : live ? "Nothing playing" : "Start hum in Termux");
             v.setTextColor(R.id.artist, has ? lighten(accent) : 0x99FFFFFF);
         }
         if (layout == R.layout.w_card || layout == R.layout.w_full) {
@@ -240,8 +241,9 @@ public class Widget extends AppWidgetProvider {
                 JSONObject t = q.optJSONObject(k);
                 if (t == null) continue;
                 RemoteViews row = new RemoteViews(c.getPackageName(), R.layout.w_row);
-                row.setTextViewText(R.id.row_title, t.optString("title"));
-                row.setTextViewText(R.id.row_artist, t.optString("artist"));
+                String[] ta = feat(t.optString("title"), t.optString("artist"));
+                row.setTextViewText(R.id.row_title, ta[0]);
+                row.setTextViewText(R.id.row_artist, ta[1]);
                 row.setTextViewText(R.id.row_time, time(t.optDouble("duration", 0)));
                 Bitmap th = img.thumb(t.optString("vid", ""));
                 if (th != null) row.setImageViewBitmap(R.id.thumb, th);
@@ -255,6 +257,19 @@ public class Widget extends AppWidgetProvider {
         Intent tpl = new Intent(c, HumService.class).setAction("play-index");
         v.setPendingIntentTemplate(R.id.queue,
                 PendingIntent.getForegroundService(c, 7, tpl, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+    }
+
+    static final java.util.regex.Pattern FEAT = java.util.regex.Pattern.compile("\\s*[(\\[](?:feat\\.?|ft\\.?|featuring)\\s+([^)\\]]+)[)\\]]", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /** "Teardrop (feat. Elizabeth Fraser)" by "Massive Attack" -> "Teardrop" by "Massive Attack, Elizabeth Fraser":
+     *  the title fits, and nothing is lost. */
+    static String[] feat(String title, String artist) {
+        java.util.regex.Matcher m = FEAT.matcher(title);
+        if (!m.find()) return new String[]{title, artist};
+        String guest = m.group(1).trim();
+        String t = (title.substring(0, m.start()) + title.substring(m.end())).trim();
+        String a = artist.toLowerCase().contains(guest.toLowerCase()) ? artist : artist.isEmpty() ? guest : artist + ", " + guest;
+        return new String[]{t.isEmpty() ? title : t, a};
     }
 
     /** The accent lifted towards white so it reads as text on the dark backdrop. */
