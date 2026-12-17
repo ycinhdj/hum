@@ -114,25 +114,25 @@ public class Widget extends AppWidgetProvider {
         Images img = new Images(c);
         for (int id : ids) {
             RemoteViews v;
+            int w = m.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250);   // dp, portrait
             if (Build.VERSION.SDK_INT >= 31) {
                 Map<SizeF, RemoteViews> sizes = new HashMap<>();
-                sizes.put(new SizeF(40, 40), build(c, s, img, R.layout.w_tiny));
-                sizes.put(new SizeF(110, 110), build(c, s, img, R.layout.w_square));
-                sizes.put(new SizeF(180, 40), build(c, s, img, R.layout.w_strip));
-                sizes.put(new SizeF(180, 150), build(c, s, img, R.layout.w_card));
-                sizes.put(new SizeF(170, 200), build(c, s, img, R.layout.w_full));
+                sizes.put(new SizeF(40, 40), build(c, s, img, R.layout.w_tiny, w));
+                sizes.put(new SizeF(110, 110), build(c, s, img, R.layout.w_square, w));
+                sizes.put(new SizeF(180, 40), build(c, s, img, R.layout.w_strip, w));
+                sizes.put(new SizeF(180, 150), build(c, s, img, R.layout.w_card, w));
+                sizes.put(new SizeF(170, 200), build(c, s, img, R.layout.w_full, w));
                 v = new RemoteViews(sizes);
             } else {
-                Bundle o = m.getAppWidgetOptions(id);
-                int w = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH), h = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT);
-                v = build(c, s, img, h < 100 ? (w < 180 ? R.layout.w_tiny : R.layout.w_strip) : w < 180 ? R.layout.w_square : R.layout.w_card);
+                int h = m.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT);
+                v = build(c, s, img, h < 100 ? (w < 180 ? R.layout.w_tiny : R.layout.w_strip) : w < 180 ? R.layout.w_square : R.layout.w_card, w);
             }
             try {
                 m.updateAppWidget(id, v);
             } catch (Exception e) {                        // e.g. too large for the binder: drop the queue art and retry
                 img.thumbs.clear();
                 img.noThumbs = true;
-                m.updateAppWidget(id, build(c, s, img, R.layout.w_card));
+                m.updateAppWidget(id, build(c, s, img, R.layout.w_card, w));
             }
         }
     }
@@ -184,8 +184,31 @@ public class Widget extends AppWidgetProvider {
         return t <= 0 ? "" : t >= 3600 ? String.format("%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60) : String.format("%d:%02d", t / 60, t % 60);
     }
 
-    static RemoteViews build(Context c, JSONObject s, Images img, int layout) {
-        RemoteViews v = new RemoteViews(c.getPackageName(), layout);
+    /** Only one line can scroll (the focused one): the title, unless it fits and the artist doesn't. */
+    static int variant(Context c, JSONObject s, int layout, int widthDp) {
+        int text;                                          // the text column's width in dp, per layout
+        float ts, as;                                      // title and artist sizes in sp
+        if (layout == R.layout.w_full) { text = widthDp - 116; ts = 16; as = 13; }
+        else if (layout == R.layout.w_card) { text = widthDp - 122; ts = 17; as = 13; }
+        else if (layout == R.layout.w_strip) { text = widthDp - 202; ts = 14; as = 12; }
+        else if (layout == R.layout.w_square) { text = widthDp - 78; ts = 15; as = 12; }
+        else return layout;
+        String[] ta = feat(s.optString("title"), s.optString("artist"));
+        android.util.DisplayMetrics dm = c.getResources().getDisplayMetrics();
+        float room = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_DIP, text, dm);
+        Paint p = new Paint();
+        p.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+        p.setTextSize(android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, ts, dm));
+        boolean titleFits = p.measureText(ta[0]) <= room;
+        p.setTypeface(android.graphics.Typeface.DEFAULT);
+        p.setTextSize(android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, as, dm));
+        if (!titleFits || p.measureText(ta[1]) <= room) return layout;
+        return layout == R.layout.w_full ? R.layout.w_full_a : layout == R.layout.w_card ? R.layout.w_card_a
+                : layout == R.layout.w_strip ? R.layout.w_strip_a : R.layout.w_square_a;
+    }
+
+    static RemoteViews build(Context c, JSONObject s, Images img, int layout, int widthDp) {
+        RemoteViews v = new RemoteViews(c.getPackageName(), variant(c, s, layout, widthDp));
         boolean has = !s.optString("vid", "").isEmpty();
         boolean live = s.optBoolean("connected", false);
         boolean playing = has && live && s.optBoolean("playing", false);
