@@ -233,6 +233,12 @@ public class Widget extends AppWidgetProvider {
             v.setOnClickPendingIntent(R.id.prev, cmd(c, "prev"));
             v.setOnClickPendingIntent(R.id.next, cmd(c, "next"));
         }
+        if (layout == R.layout.w_card || layout == R.layout.w_full) {     // ∞ radio autoplay, ⟲ repeat: lit when on
+            v.setOnClickPendingIntent(R.id.auto, cmd(c, "autoplay"));
+            v.setOnClickPendingIntent(R.id.loop, cmd(c, "loop"));
+            v.setInt(R.id.auto, "setColorFilter", s.optBoolean("autoplay") ? lighten(accent) : 0x80FFFFFF);
+            v.setInt(R.id.loop, "setColorFilter", s.optBoolean("loop") ? lighten(accent) : 0x80FFFFFF);
+        }
         if (layout != R.layout.w_tiny) v.setOnClickPendingIntent(R.id.body, openTermux(c));
         else v.setOnClickPendingIntent(android.R.id.background, cmd(c, "toggle"));
 

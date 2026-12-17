@@ -7,12 +7,17 @@
             <ImageView android:id="@+id/cover" android:layout_width="76dp" android:layout_height="76dp" android:scaleType="centerCrop" android:src="@mipmap/ic_launcher" />
             <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:layout_marginStart="12dp">
                 <LinearLayout android:id="@+id/body" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:paddingEnd="4dp">
-                    <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Teardrop" android:textColor="#FFFFFFFF" android:textSize="16sp" android:fontFamily="sans-serif-medium" android:singleLine="true" android:ellipsize="end" />
+                    <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Teardrop" android:textColor="#FFFFFFFF" android:textSize="16sp" android:fontFamily="sans-serif-medium" android:singleLine="true" android:ellipsize="marquee" android:marqueeRepeatLimit="marquee_forever" android:focusable="true" android:focusableInTouchMode="true" android:scrollHorizontally="true">
+                <requestFocus />
+            </TextView>
                     <TextView android:id="@+id/artist" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Massive Attack" android:textColor="#FFE650A0" android:textSize="13sp" android:singleLine="true" android:ellipsize="end" />
                 </LinearLayout>
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="4dp">
                     <FrameLayout android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1">
-                        <ImageView android:id="@+id/prev" android:layout_width="40dp" android:layout_height="40dp" android:layout_gravity="center" android:padding="9dp" android:src="@drawable/w_prev" android:background="?android:attr/selectableItemBackgroundBorderless" />
+                        <ImageView android:id="@+id/auto" android:layout_width="36dp" android:layout_height="36dp" android:padding="9dp" android:src="@drawable/w_auto" android:layout_gravity="center" android:alpha="0.9" android:background="?android:attr/selectableItemBackgroundBorderless" />
+                    </FrameLayout>
+                    <FrameLayout android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1">
+                        <ImageView android:id="@+id/prev" android:layout_width="40dp" android:layout_height="40dp" android:layout_gravity="center" android:padding="8dp" android:src="@drawable/w_prev" android:background="?android:attr/selectableItemBackgroundBorderless" />
                     </FrameLayout>
                     <FrameLayout android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1">
                         <FrameLayout android:id="@+id/play" android:layout_width="40dp" android:layout_height="40dp" android:layout_gravity="center">
@@ -21,7 +26,10 @@
                         </FrameLayout>
                     </FrameLayout>
                     <FrameLayout android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1">
-                        <ImageView android:id="@+id/next" android:layout_width="40dp" android:layout_height="40dp" android:layout_gravity="center" android:padding="9dp" android:src="@drawable/w_next" android:background="?android:attr/selectableItemBackgroundBorderless" />
+                        <ImageView android:id="@+id/next" android:layout_width="40dp" android:layout_height="40dp" android:layout_gravity="center" android:padding="8dp" android:src="@drawable/w_next" android:background="?android:attr/selectableItemBackgroundBorderless" />
+                    </FrameLayout>
+                <FrameLayout android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1">
+                        <ImageView android:id="@+id/loop" android:layout_width="36dp" android:layout_height="36dp" android:padding="9dp" android:src="@drawable/w_loop" android:layout_gravity="center" android:alpha="0.9" android:background="?android:attr/selectableItemBackgroundBorderless" />
                     </FrameLayout>
                 </LinearLayout>
             </LinearLayout>

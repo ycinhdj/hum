@@ -128,6 +128,8 @@ public class HumService extends Service {
         if ("toggle".equals(a)) send("{\"cmd\":\"toggle\"}");
         else if ("next".equals(a)) send("{\"cmd\":\"next\"}");
         else if ("prev".equals(a)) send("{\"cmd\":\"prev\"}");
+        else if ("autoplay".equals(a)) send("{\"cmd\":\"autoplay\"}");
+        else if ("loop".equals(a)) send("{\"cmd\":\"loop\"}");
         else if ("play-index".equals(a) && intent.getIntExtra("i", -1) >= 0)
             send("{\"cmd\":\"play-index\",\"i\":" + intent.getIntExtra("i", -1) + "}");
         return START_NOT_STICKY;
@@ -248,7 +250,7 @@ public class HumService extends Service {
         }
         Widget.save(this, j);
         JSONArray q = j.optJSONArray("queue");
-        StringBuilder sig = new StringBuilder(forVid).append(j.optBoolean("playing")).append(j.optInt("index")).append(j.optInt("count"));
+        StringBuilder sig = new StringBuilder(forVid).append(j.optBoolean("playing")).append(j.optBoolean("autoplay")).append(j.optBoolean("loop")).append(j.optInt("index")).append(j.optInt("count"));
         if (q != null) for (int k = 0; k < q.length(); k++) sig.append(q.optJSONObject(k).optString("vid"));
         boolean changed = !sig.toString().equals(widgetSig);
         boolean newTrack = !widgetSig.startsWith(forVid) || widgetSig.isEmpty();

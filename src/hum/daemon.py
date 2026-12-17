@@ -139,6 +139,8 @@ class Daemon:
         await self.c.observe("playlist-count", lambda *_: self.spawn(self.check_autoplay()))
         await self.c.observe("time-pos/full", self.on_time)
         await self.c.observe(mpv.META, lambda *_: self.spawn(self.broadcast()))
+        await self.c.observe("user-data/hum/autoplay", lambda *_: self.spawn(self.broadcast()))
+        await self.c.observe("loop-file", lambda *_: self.spawn(self.broadcast()))
         await self.c.observe("duration", self.on_duration)
         self.c.on_event(lambda ev: ev.get("event") == "playback-restart" and self.spawn(self.broadcast()))
         await self.start_companion()
@@ -378,7 +380,9 @@ class Daemon:
                     artist=m.get("sub", ""), album=m.get("album") or "", duration=self.duration or m.get("duration") or 0,
                     position=pos or 0, playing=bool(vid) and not self.paused,
                     accent=await self.accent_of(vid, m.get("thumb")) if vid else "",
-                    index=q[0], count=q[1], queue=q[2], art=await self.cover_url(vid, m.get("thumb")) if vid else "", web_art=(await asyncio.to_thread(art.best_url, vid, m.get("thumb")) if vid else ""))
+                    index=q[0], count=q[1], queue=q[2],
+                    autoplay=bool(await self.c.get("user-data/hum/autoplay", False)),
+                    loop=await self.c.get("loop-file", "no") == "inf" or isinstance(await self.c.get("ab-loop-a", "no"), (int, float)), art=await self.cover_url(vid, m.get("thumb")) if vid else "", web_art=(await asyncio.to_thread(art.best_url, vid, m.get("thumb")) if vid else ""))
 
     async def broadcast(self):
         if not self.companions:
@@ -438,6 +442,15 @@ class Daemon:
                 await self.c.command("seek", 0, "absolute")
             else:
                 await self.c.command("playlist-prev", "force")
+        elif cmd == "autoplay":                            # the widget's ∞ (as in the TUI)
+            await self.c.command("set_property", "user-data/hum/autoplay", not await self.c.get("user-data/hum/autoplay", False))
+        elif cmd == "loop":                                # the widget's ⟲: a chapter loop ends, else repeat the track
+            if isinstance(await self.c.get("ab-loop-a", "no"), (int, float)):
+                await self.c.command("set_property", "ab-loop-a", "no")
+                await self.c.command("set_property", "ab-loop-b", "no")
+                self.spawn(self.broadcast())
+            else:
+                await self.c.command("set_property", "loop-file", "no" if await self.c.get("loop-file", "no") == "inf" else "inf")
         elif cmd == "play-index" and isinstance(msg.get("i"), int):   # a tap on the widget's queue
             await self.c.command("playlist-play-index", msg["i"])
             await self.c.command("set_property", "pause", False)
