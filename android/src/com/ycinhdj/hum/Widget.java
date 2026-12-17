@@ -317,13 +317,15 @@ public class Widget extends AppWidgetProvider {
         return names(s, false);
     }
 
-    /** short: just the chapter's name, for the small squares where "14/40 · " would leave no room for it. */
-    static String[] names(JSONObject s, boolean shortLabel) {
+    /** small: the small squares, where only the (scrolling) title line has room: the chapter's name goes
+     *  there, and "14/40" under it; the cover already says which video. */
+    static String[] names(JSONObject s, boolean small) {
         String[] ta = feat(s.optString("title"), s.optString("artist"));
         String ch = s.optString("chapter_label", "");
         if (!ch.isEmpty()) {
             int dot = ch.indexOf(" · ");
-            ta[1] = shortLabel && dot >= 0 ? ch.substring(dot + 3) : ch;
+            if (small && dot >= 0) return new String[]{ch.substring(dot + 3), ch.substring(0, dot)};
+            ta[1] = ch;
         }
         return ta;
     }
