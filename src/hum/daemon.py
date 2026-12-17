@@ -157,7 +157,10 @@ class Daemon:
     def cleanup(self):
         if self.has_api:
             subprocess.run(["termux-notification-remove", NOTE_ID], timeout=10)
-        self.set_wakelock(False)
+        try:
+            self.set_wakelock(False, wait=True)
+        except subprocess.TimeoutExpired:
+            pass
         try:
             os.unlink(paths.socket())
         except FileNotFoundError:
@@ -467,11 +470,15 @@ class Daemon:
     def update_wakelock(self):
         self.set_wakelock(bool(self.vid) and not self.paused)
 
-    def set_wakelock(self, on):
+    def set_wakelock(self, on, wait=False):
         if not self.cfg["wake_lock"] or on == self.wakelock or not shutil.which("termux-wake-lock"):
             return
         self.wakelock = on
-        subprocess.Popen(["termux-wake-lock" if on else "termux-wake-unlock"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        cmd = ["termux-wake-lock" if on else "termux-wake-unlock"]
+        if wait:                                           # at exit: delivered before a new daemon can take the lock
+            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+        else:
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     async def notify(self):
         try:
