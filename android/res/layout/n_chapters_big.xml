@@ -12,5 +12,6 @@
         <ImageView android:id="@+id/ch_prev" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:padding="11dp" android:src="@drawable/w_prev" android:background="?android:attr/selectableItemBackgroundBorderless" android:contentDescription="Previous chapter" />
         <ImageView android:id="@+id/ch_loop" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:padding="11dp" android:src="@drawable/w_loop_ch" android:background="?android:attr/selectableItemBackgroundBorderless" android:contentDescription="Loop this chapter" />
         <ImageView android:id="@+id/ch_next" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:padding="11dp" android:src="@drawable/w_next" android:background="?android:attr/selectableItemBackgroundBorderless" android:contentDescription="Next chapter" />
+        <ImageView android:id="@+id/ch_dl" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:padding="12dp" android:src="@drawable/w_download" android:background="?android:attr/selectableItemBackgroundBorderless" android:contentDescription="Download this chapter" />
     </LinearLayout>
 </LinearLayout>

@@ -19,7 +19,7 @@ import subprocess
 import sys
 import time
 
-from . import art, chapters, config, mpv, paths, yt
+from . import art, chapters, config, download, mpv, paths, yt
 
 
 def ytdlp_path():
@@ -111,6 +111,8 @@ class Daemon:
         self.companions = set()                            # connected Android companion apps (stream writers)
         self.duration = None
         self.restoring = False
+        self.dl_lock = asyncio.Lock()                      # one download at a time
+        self.dl_busy = set()
 
     # -------------------------------------------------------------- lifecycle
     async def run(self):
@@ -149,6 +151,7 @@ class Daemon:
             await self.c.observe(p, lambda *_: (self.spawn(self.broadcast()), self.spawn(self.notify())))
         await self.c.observe("duration", self.on_duration)
         self.c.on_event(lambda ev: ev.get("event") == "playback-restart" and self.spawn(self.broadcast()))
+        self.c.on_event(self.on_message)
         await self.start_companion()
         print(f"hum daemon: mpv pid {proc.pid}, socket {sock}", flush=True)
         await asyncio.wait([asyncio.create_task(proc.wait()), asyncio.create_task(self.c.closed.wait())],
@@ -500,8 +503,69 @@ class Daemon:
         elif cmd == "play-index" and isinstance(msg.get("i"), int):   # a tap on the widget's queue
             await self.c.command("playlist-play-index", msg["i"])
             await self.c.command("set_property", "pause", False)
+        elif cmd == "download":                            # the widget's ⤓: the song, or a chapter (i)
+            self.spawn(self.download("chapter" if msg.get("kind") == "chapter" else "song",
+                                     msg["i"] if isinstance(msg.get("i"), int) else None, "phone"))
         elif cmd == "seek" and isinstance(msg.get("t"), (int, float)):
             await self.c.command("seek", msg["t"], "absolute")
+
+    # -------------------------------------------------------------- downloads
+    def on_message(self, ev):
+        """`script-message hum-download song|chapter [i]` from the TUI or the CLI."""
+        a = (ev.get("args") or []) if ev.get("event") == "client-message" else []
+        if a and a[0] == "hum-download":
+            i = a[2] if len(a) > 2 else ""
+            self.spawn(self.download(a[1] if len(a) > 1 else "song", int(i) if i.lstrip("-").isdigit() else None, "tui"))
+
+    async def download(self, kind, i=None, src="tui"):
+        """Save the song, or chapter i (default: the one playing), to Music/hum; say how it went where it was asked."""
+        vid = self.vid
+        if not vid:
+            return await self.tell("nothing playing to download", src, error=True)
+        m = await self.meta(vid)
+        chapter = None
+        if kind == "chapter":
+            chs = await self.chapters()
+            if i is None:
+                i = await self.c.get("chapter", -1)
+            if not chs or not isinstance(i, int) or not 0 <= i < len(chs):
+                return await self.tell("no chapter to download", src, error=True)
+            chapter = dict(chs[i], i=i, n=len(chs))
+        name = chapter["title"] if chapter else m.get("title") or vid
+        key = (vid, chapter["i"] if chapter else -1)
+        if key in self.dl_busy:
+            return await self.tell(f"already downloading {name}", src)
+        self.dl_busy.add(key)
+        await self.tell(f"downloading {name}…", src)
+        try:
+            async with self.dl_lock:
+                path = await asyncio.to_thread(download.save, vid, m, chapter, self.cfg)
+        except Exception as e:
+            print(f"hum daemon: download failed: {e}", flush=True)
+            why = str(e) if "ffmpeg" in str(e) else name
+            return await self.tell(f"download failed: {why}", src, error=True)
+        finally:
+            self.dl_busy.discard(key)
+        print(f"hum daemon: saved {path}", flush=True)
+        await self.tell(f"saved {download.where(path)}", src, done=True)
+
+    async def tell(self, text, src, error=False, done=False):
+        """The TUI hears every download message (script-message hum-status); the phone shows a toast when the
+        request came from it, or when it ends and nobody else is listening."""
+        try:
+            await self.c.command("script-message", "hum-status", text, "error" if error else "done" if done else "info")
+        except Exception:
+            pass
+        if src == "phone" and self.companions:
+            line = (json.dumps(dict(toast=text), ensure_ascii=False) + "\n").encode()
+            for w in list(self.companions):
+                try:
+                    w.write(line)
+                    await w.drain()
+                except Exception:
+                    self.companions.discard(w)
+        elif src == "phone" and shutil.which("termux-toast"):
+            await asyncio.to_thread(subprocess.run, ["termux-toast", text], capture_output=True, timeout=10)
 
     # -------------------------------------------------------------- android (Termux:API fallback)
     def update_wakelock(self):

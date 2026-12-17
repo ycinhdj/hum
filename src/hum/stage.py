@@ -235,12 +235,13 @@ class Stage(Widget):
             self.hits.append(("rect", y, y + 1, tx + 7, tx + tw - 7, "chapters"))
         y += 2
 
-        # buttons: radio · prev · play/pause · next · loop
+        # buttons: radio · prev · play/pause · next · loop · download
         paused = st.get("pause")
         play = " ▶ " if paused else " ❚❚ "
         items = [("∞", "autoplay", acc if st.get("autoplay") else DIM), ("|◀", "prev", WHITE),
                  (play, "toggle", None), ("▶|", "next", WHITE),
-                 ("⟲¹" if loop else "⟲", "loop", acc if (loop or st.get("loop-file") == "inf") else DIM)]
+                 ("⟲¹" if loop else "⟲", "loop", acc if (loop or st.get("loop-file") == "inf") else DIM),
+                 ("⤓", "download", DIM)]
         gap = 5 if tw >= 40 else 3
         total = sum(cell_len(s) for s, _, _ in items) + gap * (len(items) - 1)
         x = tx + (tw - total) // 2 if not landscape else tx

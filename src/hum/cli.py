@@ -20,6 +20,7 @@ hum autoplay on|off       radio top-up when the queue runs out
 hum chapters              the chapters of this video (if it has some)
 hum chapter N|next|prev   play chapter N (from 1), or the next / previous one
 hum loop [off|chapter|track]   repeat this chapter or the track; no argument = cycle
+hum download [chapter [N]]     save the song (or this chapter, or chapter N) to Music/hum as m4a
 hum status [--json]       what is playing
 hum queue                 the queue
 hum fix-audio             reopen the audio output (if Android went silent)
@@ -170,6 +171,26 @@ def main(argv=None):
         on = {"on": True, "off": False}.get(arg, not c.get("user-data/hum/autoplay"))
         c.command("set_property", "user-data/hum/autoplay", on)
         print("autoplay", "on" if on else "off")
+    elif cmd == "download":
+        from . import download
+        vid = yt.vid_of(c.get("path") or "")
+        if not vid:
+            raise SystemExit("hum: nothing playing to download")
+        meta = c.get(f"{mpv.META}/{vid}") or {}
+        meta.setdefault("title", c.get("media-title") or vid)
+        chapter = None
+        words = arg.split()
+        if words[:1] == ["chapter"]:
+            chs = chapters.parse(c.get("chapter-list"), c.get("duration"))
+            i = c.get("chapter") if len(words) < 2 else int(words[1]) - 1 if words[1].isdigit() else None
+            if not chs or not isinstance(i, int) or not 0 <= i < len(chs):
+                raise SystemExit("hum: no such chapter" if chs else "hum: no chapters in this video")
+            chapter = dict(chs[i], i=i, n=len(chs))
+        elif words:
+            raise SystemExit("usage: hum download [chapter [N]]")
+        print(f"downloading {chapter['title'] if chapter else meta['title']}…", flush=True)
+        path = download.save(vid, meta, chapter, config.load())
+        print("saved", download.where(path))
     elif cmd in ("chapters", "chapter", "loop"):
         chs = chapters.parse(c.get("chapter-list"), c.get("duration"))
         cur = c.get("chapter")

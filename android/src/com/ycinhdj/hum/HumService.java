@@ -153,8 +153,12 @@ public class HumService extends Service {
         else if ("loop".equals(a)) send("{\"cmd\":\"loop\"}");
         else if (("play-index".equals(a) || "row".equals(a)) && intent.getIntExtra("i", -1) >= 0) {   // a widget list row
             String kind = intent.getStringExtra("kind");
-            if (kind == null || !(kind.equals("chapter") || kind.equals("loop-chapter"))) kind = "play-index";
-            send("{\"cmd\":\"" + kind + "\",\"i\":" + intent.getIntExtra("i", -1) + "}");
+            int i = intent.getIntExtra("i", -1);
+            if ("download-chapter".equals(kind)) send("{\"cmd\":\"download\",\"kind\":\"chapter\",\"i\":" + i + "}");
+            else {
+                if (kind == null || !(kind.equals("chapter") || kind.equals("loop-chapter"))) kind = "play-index";
+                send("{\"cmd\":\"" + kind + "\",\"i\":" + i + "}");
+            }
         } else if ("chapter".equals(a) && intent.getIntExtra("i", -1) >= 0) {                 // the Chapters notification
             send("{\"cmd\":\"chapter\",\"i\":" + intent.getIntExtra("i", -1) + "}");
         } else if ("chapter-prev".equals(a) || "chapter-next".equals(a)) {
@@ -162,6 +166,10 @@ public class HumService extends Service {
             if (i >= 0 && i < chapterCount) send("{\"cmd\":\"chapter\",\"i\":" + i + "}");
         } else if ("chapter-loop".equals(a) && chapterNow >= 0) {
             send("{\"cmd\":\"loop-chapter\",\"i\":" + chapterNow + "}");
+        } else if ("download".equals(a)) {                                                       // the widget's ⤓: the song
+            send("{\"cmd\":\"download\",\"kind\":\"song\"}");
+        } else if ("chapter-download".equals(a) && chapterNow >= 0) {                              // the notification's ⤓
+            send("{\"cmd\":\"download\",\"kind\":\"chapter\",\"i\":" + chapterNow + "}");
         } else if ("list-queue".equals(a) || "list-chapters".equals(a)) {                          // the widget's list tabs
             Prefs.setList(this, a.substring(5));
             Widget.updateAll(this);
@@ -183,6 +191,11 @@ public class HumService extends Service {
                 String line;
                 while ((line = in.readLine()) != null) {
                     final JSONObject j = new JSONObject(line);
+                    if (j.has("toast")) {                  // download news: a toast, not a new state
+                        final String t = j.optString("toast");
+                        main.post(() -> android.widget.Toast.makeText(this, "hum: " + t, android.widget.Toast.LENGTH_SHORT).show());
+                        continue;
+                    }
                     main.post(() -> apply(j));
                 }
                 break;                                     // hum quit: we are done
@@ -331,6 +344,8 @@ public class HumService extends Service {
         big.setOnClickPendingIntent(R.id.ch_prev, action("chapter-prev"));
         big.setOnClickPendingIntent(R.id.ch_next, action("chapter-next"));
         big.setOnClickPendingIntent(R.id.ch_loop, action("chapter-loop"));
+        big.setOnClickPendingIntent(R.id.ch_dl, action("chapter-download"));
+        big.setInt(R.id.ch_dl, "setColorFilter", 0xFF9A9A9A);
         big.setInt(R.id.ch_prev, "setColorFilter", 0xFF9A9A9A);
         big.setInt(R.id.ch_next, "setColorFilter", 0xFF9A9A9A);
         big.setInt(R.id.ch_loop, "setColorFilter", lm.equals("chapter") ? accent : 0xFF9A9A9A);

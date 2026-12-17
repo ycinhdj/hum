@@ -23,6 +23,9 @@ YouTube music in your terminal. Made on Termux, and it runs on any Linux box wit
 - **Chapters**, for videos that have them (long mixes, albums uploaded as one video): marked on the seek bar, named
   under it, and listed in their own tab (`6` or `c`). Jump to any chapter, or **loop one**: ⟲ cycles chapter → track
   → off. Uploader numbering ("03 - …", "[12:34] …") is stripped from the names. The phone gets them too (see below).
+- **Download** the song, or just one chapter, with ⤓ (or `D`): an m4a named "Channel - Song" or "Channel - Chapter",
+  with the cover and tags, in the phone's **Music/hum** folder (music apps see it right away). The audio is YouTube's
+  own, copied without re-encoding; a chapter is cut from the whole download, so the next one from the same mix is instant.
 - **SponsorBlock**: skips the non-music parts of music videos (intros, talking). The lookup sends only a 4-character
   hash prefix, never the video id.
 - **Keeps playing** when you close it: playback lives in a background mpv. Quit and reopen, or drive it from the shell.
@@ -46,7 +49,7 @@ One command, on Termux (aarch64, arm, x86_64, i686) and desktop Linux:
 
 - **Termux:** installs `mpv`, `nodejs`, `python-pillow` and `termux-api` with `pkg` when they're missing. It also opens the
   Android installer for the companion app (one tap). Install the Termux:API app from F-Droid too, for the wake lock.
-- **Linux:** needs `mpv`, Python 3.11+ (with `venv`) and `node` or `deno`. If one is missing, the installer says what to install.
+- **Linux:** needs `mpv`, Python 3.11+ (with `venv`) and `node` or `deno` (and `ffmpeg` for downloads). If one is missing, the installer says what to install.
 - **Either way:** hum goes into its own virtualenv (`~/.local/share/hum`), checked against the release's `SHA256SUMS`.
 
 `hum update` updates hum, yt-dlp and the companion app. Options:
@@ -66,6 +69,8 @@ hum vol +5 | seek -10 | autoplay off
 hum chapters                 # list them (▶ playing, ⟲ looping)
 hum chapter 5 | next | prev  # jump
 hum loop chapter | track | off
+hum download                 # save the song to Music/hum (m4a, cover and tags)
+hum download chapter [N]     # just this chapter (or chapter N)
 hum quit                     # stop the music and the background player
 ```
 
@@ -84,7 +89,8 @@ hum quit                     # stop the music and the background player
 | `P` / `A` | play all / add all from the page |
 | `r` / `R` | radio from the song / autoplay radio on or off |
 | `c` · `L` · `m` | chapters tab · loop: chapter → track → off · jump to the most replayed part |
-| chapters: `enter` `l` | play the chapter · loop it (again to stop); a tap on its ⟲ does the same |
+| `D` | download the song (with chapters: this chapter or the whole video) |
+| chapters: `enter` `l` `d` | play the chapter · loop it (again to stop) · download it; a tap on its ⟲ or ⤓ does the same |
 | queue: `d` `J` `K` `s` `C` | remove · move down / up · shuffle upcoming · clear |
 | `q` / `Q` | close (music keeps playing) / stop everything |
 
@@ -105,8 +111,9 @@ opens Termux.
 
 **Chapters on the phone.** When a video has chapters, the media card shows the chapter's name, with "5/12 · the video"
 after it, and its ⟲ button cycles chapter → track → off. The widget gets a **Chapters** tab next to **Up next**:
-tap a chapter to play it, or its ⟲ to loop it. A second notification, **Chapters**, sits under the media card: a bar
-of every chapter in proportion (tap one to jump to it), the cover, and previous / loop / next chapter buttons.
+tap a chapter to play it, its ⟲ to loop it, or its ⤓ to download it; the ⤓ by the counter downloads the song. A second notification, **Chapters**, sits under the media card: a bar
+of every chapter in proportion (tap one to jump to it), the cover, and previous / loop / next / download chapter
+buttons. A toast says when a download is saved.
 Android 13+ asks once for the permission to show it; the media card itself doesn't need it.
 
 Tip: on One UI, swiping the media card away while **playing** pauses the music; swiping it while **paused** hides
@@ -139,6 +146,7 @@ wake_lock = true
 companion = true       # use the Android companion app when installed
 scope = "music"        # or "video"
 mpv_args = []          # e.g. ["--af=loudnorm"]
+download_dir = ""      # default: Music/hum on the phone, ~/Music/hum elsewhere
 ```
 
 ## How it works

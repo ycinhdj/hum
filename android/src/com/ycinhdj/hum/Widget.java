@@ -306,6 +306,8 @@ public class Widget extends AppWidgetProvider {
             v.setTextColor(R.id.tab_chapters, showCh ? 0xCCFFFFFF : 0x66FFFFFF);
             v.setOnClickPendingIntent(R.id.tab_queue, cmd(c, "list-queue"));
             v.setOnClickPendingIntent(R.id.tab_chapters, cmd(c, "list-chapters"));
+            v.setViewVisibility(R.id.dl, has ? View.VISIBLE : View.GONE);   // ⤓ the song (a chapter: its row's ⤓)
+            v.setOnClickPendingIntent(R.id.dl, cmd(c, "download"));
             if (showCh) v.setTextViewText(R.id.label, s.optInt("chapter", -1) >= 0 ? (s.optInt("chapter") + 1) + " / " + chs.length() : chs.length() + "");
             if (hasCh) v.setViewVisibility(R.id.upnext, View.VISIBLE);
         }
@@ -371,6 +373,8 @@ public class Widget extends AppWidgetProvider {
             row.setInt(R.id.row_loop, "setImageAlpha", now && looping ? 255 : 80);   // faint until it loops
             row.setOnClickFillInIntent(R.id.row, new Intent().putExtra("kind", "chapter").putExtra("i", k));
             row.setOnClickFillInIntent(R.id.row_loop, new Intent().putExtra("kind", "loop-chapter").putExtra("i", k));
+            row.setOnClickFillInIntent(R.id.row_dl, new Intent().putExtra("kind", "download-chapter").putExtra("i", k));
+            row.setInt(R.id.row_dl, "setImageAlpha", 80);
             items.addItem(1000 + k, row);
         }
         v.setRemoteAdapter(R.id.queue, items.setViewTypeCount(2).build());

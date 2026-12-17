@@ -14,6 +14,7 @@ DEFAULTS = dict(
     companion_port=47811,       # hold a Termux wake lock while playing, so the screen-off CPU sleep can't stall audio
     scope="music",        # default search: "music" (YouTube Music) or "video" (YouTube)
     mpv_args=[],          # extra mpv options, e.g. ["--af=loudnorm"]
+    download_dir="",      # where downloads go; empty: Music/hum on the phone (Termux), else ~/Music/hum
 )
 
 

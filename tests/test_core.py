@@ -136,3 +136,13 @@ def test_chapter_loop_ignores_its_own_wrap():
     assert C.follow(chs, 0, a, b, pos=59.9) == []                  # the jump back to A landed a hair early
     assert C.follow(chs, 2, a, b, pos=150.0)[0] == ["set_property", "ab-loop-a", 150]   # a real jump ahead
     assert C.follow(chs, 0, a, b, pos=0.0)[0] == ["set_property", "ab-loop-a", 0]       # a real jump back
+
+
+def test_download_file_names():
+    from hum.download import file_name, safe
+    assert file_name("Musicing.mp3", "The Endless Blue #11") == "Musicing.mp3 - The Endless Blue #11"
+    assert file_name("The xx - Topic", "Intro") == "The xx - Intro"
+    assert file_name("", "Intro") == "Intro"
+    assert safe('AC/DC: "Back" in <Black>?') == "AC DC Back in Black"
+    assert safe("...") == "untitled"
+    assert len(safe("x" * 400)) == 150

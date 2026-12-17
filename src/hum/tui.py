@@ -12,6 +12,7 @@ from textual import events, on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
+from textual.screen import ModalScreen
 from textual.suggester import Suggester
 from textual.widget import Widget
 from textual.widgets import ContentSwitcher, Footer, Input, OptionList, Static
@@ -216,12 +217,31 @@ class Bar(Widget):
 
 
 class ChapterList(OptionList):
-    """The chapters tab's list; a press on the ⟲ column at the left loops that chapter instead of playing it."""
+    """The chapters tab's list; a press on the ⟲ or ⤓ columns at the left loops or saves that chapter."""
 
-    loop_press = False
+    press = None
 
     def on_mouse_down(self, ev: events.MouseDown):
-        self.loop_press = ev.x < 4
+        self.press = "loop" if ev.x < 3 else "download" if ev.x < 6 else None
+
+
+class Download(ModalScreen):
+    """⤓ on a video with chapters: this chapter, or the whole video?"""
+    BINDINGS = [Binding("escape,q", "dismiss", "close")]
+
+    def __init__(self, chapter, video):
+        super().__init__()
+        self.chapter, self.video = chapter, video
+
+    def compose(self):
+        ol = OptionList(Option(Text.assemble(("⤓ this chapter  ", "bold"), (self.chapter, "grey62"))),
+                        Option(Text.assemble(("⤓ the whole video  ", "bold"), (self.video, "grey62"))))
+        ol.border_title = "download to Music/hum"
+        yield ol
+
+    @on(OptionList.OptionSelected)
+    def pick(self, ev):
+        self.dismiss("chapter" if ev.option_index == 0 else "song")
 
 
 class HumApp(App):
@@ -242,6 +262,10 @@ class HumApp(App):
     OptionList > .option-list--option-highlighted { background: $hum-accent 30%; text-style: none; }
     OptionList:focus > .option-list--option-highlighted { background: $hum-accent 45%; }
     Bar { border-top: solid rgb(230,80,160); height: 5; }
+    Download { align: center middle; background: $background 70%; }
+    Download > OptionList { width: 90%; max-width: 64; height: auto; border: round $hum-accent; padding: 0 1;
+                            border-title-color: $hum-accent; background: $panel; }
+    Download > OptionList:focus { border: round $hum-accent; }
     """
     BINDINGS = [
         Binding("space", "toggle", "play/pause"),
@@ -263,6 +287,7 @@ class HumApp(App):
         Binding("R", "autoplay", "autoplay", show=False),
         Binding("c", "chapters", "chapters"),           # in the footer only when the video has chapters
         Binding("L", "loop", "loop", show=False),
+        Binding("D", "download", "download", show=False),
         Binding("m", "most_replayed", "most replayed", show=False),
         Binding("q", "quit", "quit"),
         Binding("Q", "quit_all", "stop & quit", show=False),
@@ -323,6 +348,7 @@ class HumApp(App):
                   "chapter-list", "chapter", "ab-loop-a", "ab-loop-b", "loop-file", mpv.META, "user-data/hum/autoplay"):
             await self.c.observe(p, self.on_prop)
         await self.c.observe("time-pos", self.on_time)
+        self.c.on_event(self.on_message)
         self.set_interval(0.25, self.tick)
         self.load_home()
         self.query_one("#results" if any(self.rows) else "#search").focus()
@@ -355,6 +381,13 @@ class HumApp(App):
         if name in ("chapter-list", "chapter", "ab-loop-a", "loop-file", "duration"):
             self.dirty.add("chapters")
         self.dirty.add("bar")
+
+    def on_message(self, ev):
+        """The daemon's download news (script-message hum-status text level)."""
+        a = ev.get("args") or []
+        if ev.get("event") == "client-message" and len(a) >= 2 and a[0] == "hum-status":
+            level = a[2] if len(a) > 2 else "info"
+            self.notify(a[1], severity="error" if level == "error" else "information", timeout=4 if level != "info" else 3)
 
     def on_time(self, _, value):
         self.st["time-pos"] = value
@@ -446,6 +479,8 @@ class HumApp(App):
         self.query_one(Bar).display = key not in ("now", "lyrics")
         if target:
             self.query_one(target).focus()
+        else:                                              # now / lyrics: no list, so keys (and a closed dialog's
+            self.screen.set_focus(None)                    # focus) must not land in the hidden search box
 
     def get_css_variables(self):
         """$hum-accent follows the cover: the list highlight, scrollbars and search box wear the song's colour."""
@@ -664,6 +699,8 @@ class HumApp(App):
             i = f.highlighted
             if key == "l" and i is not None:
                 self.loop_chapter(i, toggle=True)
+            elif key == "d" and i is not None:
+                self.download("chapter", i)
             else:
                 handled = False
         else:
@@ -805,7 +842,7 @@ class HumApp(App):
             now = i == cur
             lit = now and looping
             opts.append(Option(Text.assemble(
-                (" ⟲  ", "bold " + acc if lit else "grey50"),
+                (" ⟲ ", "bold " + acc if lit else "grey50"), (" ⤓  ", "grey50"),
                 ("▶ " if now else "  ", "bold " + acc),
                 (f"{i + 1:>{w}}  ", "grey85" if now else "grey58"), (f"{fmt(c['start']):>{tw}}  ", "grey85" if now else "grey58"),
                 (c["title"], "bold " + acc if now else ""), (f"  {fmt(c['end'] - c['start'])}", "grey85" if now else "grey50"))))
@@ -816,7 +853,7 @@ class HumApp(App):
             ol.highlighted = keep if keep is not None and keep < len(chs) and self.focused is ol else max(cur, 0)
         title = (self.meta.get(self.st.get("vid")) or {}).get("title") or self.st.get("media-title") or ""
         if chs:
-            head = f"{len(chs)} chapters{' · looping ' + str(cur + 1) if looping and cur >= 0 else ''} · enter play · l loop"
+            head = f"{len(chs)} chapters{' · looping ' + str(cur + 1) if looping and cur >= 0 else ''} · enter play · l loop · d save"
         else:
             head = "this track has no chapters" + (f" · {title}" if title else "")
         self.query_one("#chapters-head", Static).update(Text(head, "grey50"))
@@ -824,12 +861,38 @@ class HumApp(App):
     @on(OptionList.OptionSelected, "#chapter-list")
     def chapter_selected(self, ev):
         ol = self.query_one("#chapter-list", ChapterList)
-        if ol.loop_press:
-            ol.loop_press = False
+        press, ol.press = ol.press, None
+        if press == "loop":
             self.loop_chapter(ev.option_index, toggle=True)
+            return
+        if press == "download":
+            self.download("chapter", ev.option_index)
             return
         for c in chapters.jump(self.chapter_list(), ev.option_index):
             self.cmd(*c)
+
+    def download(self, kind, i=None):
+        """Ask the daemon to save the song or chapter i to Music/hum (it reports back via hum-status)."""
+        self.cmd("script-message", "hum-download", kind, "" if i is None else str(i))
+
+    def action_download(self):
+        chs = self.chapter_list()
+        cur = self.st.get("chapter")
+        if not chs or not isinstance(cur, int) or not 0 <= cur < len(chs):
+            self.download("song")
+            return
+        title = (self.meta.get(self.st.get("vid")) or {}).get("title") or self.st.get("media-title") or ""
+        def done(kind):
+            self.refocus()                                 # Textual would focus the hidden search box
+            if kind:
+                self.download(kind, cur if kind == "chapter" else None)
+        self.push_screen(Download(f"{cur + 1}. {chs[cur]['title']}", title), done)
+
+    def refocus(self):
+        """Give the view's own list the keys again (none on now / lyrics)."""
+        key = self.query_one(ContentSwitcher).current
+        target = dict(browse="#results", queue="#queue-list", history="#history-list", chapters="#chapter-list").get(key)
+        self.call_after_refresh(lambda: self.query_one(target).focus() if target else self.screen.set_focus(None))
 
     def loop_chapter(self, i, toggle=False):
         chs = self.chapter_list()
