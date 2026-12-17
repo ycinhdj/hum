@@ -26,8 +26,8 @@ YouTube music in your terminal. Made on Termux, and it runs on any Linux box wit
 - **Keeps playing** when you close it: playback lives in a background mpv. Quit and reopen, or drive it from the shell.
   The queue and position survive restarts, and even a phone reboot.
 - **Android**: with the small companion app (`android/`, built on the phone by `android/build.sh`), hum is a real
-  Android media session. You get the system media card with cover and seek bar, plus lock-screen, Bluetooth headset and
-  watch controls, and a **home-screen widget** that shows the queue. Without the app, hum falls back to a Termux:API
+  Android media session. You get the system media card with the cover, a seek bar and hum's ∞ (radio autoplay) and ⟲
+  (repeat) buttons, plus lock-screen, Bluetooth headset and watch controls, and a **home-screen widget** that shows the queue. Without the app, hum falls back to a Termux:API
   notification with buttons. It also holds a wake lock while playing, and reopens the audio output when Bluetooth or
   headphones come and go.
 
@@ -83,7 +83,7 @@ The mouse works too: click tabs, rows and the seek bar.
 
 ## Android companion app
 
-<p align="center"><img src="docs/widget.png" alt="the hum widget: Intro by The xx, the controls and what comes next" width="360">&nbsp;&nbsp;<img src="docs/android-card.png" alt="hum as the Android media card" width="460"></p>
+<p align="center"><img src="docs/widget.png" alt="the hum widget: Intro by The xx, the controls and what comes next" width="360">&nbsp;&nbsp;<img src="docs/android-card.png" alt="hum as the Android media card: cover, seek bar, and the ∞ autoplay and ⟲ repeat buttons" width="460"></p>
 
 **The widget** changes with its size. At 1×1 it shows the cover with a play button. At 2×2 the cover fills it, with the
 title. At 4×1 it is one row with the controls. At 4×2 it is a player card. Taller, it adds the **Up next** list with
