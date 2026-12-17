@@ -46,6 +46,17 @@ def saved_volume(default):
         return default
 
 
+COMPANION = "user-data/hum/companion"                     # true while the Android companion app is connected
+
+
+def wake_companion():
+    """Ask Android to start the companion app. It only works while Termux is on screen (Android blocks
+    activity starts from the background), so the daemon retries, and every hum command or TUI start calls this."""
+    if "com.termux" in os.environ.get("PREFIX", "") and shutil.which("am"):
+        subprocess.Popen(["am", "start", "-n", "com.ycinhdj.hum/.Launch"], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
 def running():
     try:
         mpv.Client(timeout=2).close()
@@ -90,6 +101,7 @@ class Daemon:
         self.notify_line = None
         self.has_api = bool(shutil.which("termux-notification"))
         self.saved_t = 0.0
+        self.woke_at = 0.0
         self.paused_at = time.monotonic()
         self.companions = set()                            # connected Android companion apps (stream writers)
         self.duration = None
@@ -293,15 +305,19 @@ class Daemon:
         except OSError as e:
             print("hum daemon: companion port:", e, flush=True)
             return
-        if shutil.which("am"):
-            await asyncio.to_thread(subprocess.run, ["am", "start", "-n", "com.ycinhdj.hum/.Launch"],
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+        await self.c.command("set_property", COMPANION, False)
+        self.woke_at = time.monotonic()
+        wake_companion()
         self.spawn(self.heartbeat())
 
     async def heartbeat(self):
         while True:
             await asyncio.sleep(15)
             await self.broadcast()
+            # no companion while music plays (its launch was blocked, or it was closed): try again now and then
+            if not self.companions and self.vid and not self.paused and time.monotonic() - self.woke_at >= 60:
+                self.woke_at = time.monotonic()
+                wake_companion()
 
     async def state_msg(self):
         vid = self.vid
@@ -325,6 +341,7 @@ class Daemon:
     async def companion_conn(self, reader, writer):
         self.companions.add(writer)
         print("hum daemon: companion connected", flush=True)
+        await self.c.command("set_property", COMPANION, True)
         self.notify_line = "companion"
         self.spawn(self.notify())                         # the system media card replaces the Termux:API one
         await self.broadcast()
@@ -341,6 +358,8 @@ class Daemon:
             self.companions.discard(writer)
             writer.close()
             print("hum daemon: companion gone", flush=True)
+            if not self.companions and not self.c.closed.is_set():
+                self.spawn(self.c.command("set_property", COMPANION, False))
             self.notify_line = None
             self.spawn(self.notify())
 

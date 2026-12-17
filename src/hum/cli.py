@@ -5,7 +5,7 @@ import argparse
 import json
 import sys
 
-from . import __version__, daemon, mpv, yt
+from . import __version__, config, daemon, mpv, yt
 
 HELP = """\
 hum                       open the player (starts playback daemon if needed)
@@ -108,6 +108,8 @@ def main(argv=None):
         return
 
     c = _client()
+    if c.get(daemon.COMPANION) is False and config.load()["companion"]:
+        daemon.wake_companion()                            # Termux is on screen now: Android allows the launch
     if cmd == "play" and not arg or cmd == "resume":
         c.command("set_property", "pause", False)
     elif cmd in ("play", "add", "next-up"):

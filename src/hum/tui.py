@@ -320,6 +320,8 @@ class HumApp(App):
             self.exit(message="hum: could not start mpv (see ~/.local/state/hum/mpv.log)")
             return
         self.c = await mpv.AsyncClient().connect()
+        if await self.c.get(daemon.COMPANION) is False and self.cfg["companion"]:
+            daemon.wake_companion()                        # we are on screen: Android allows the launch
         for p in ("path", "pause", "duration", "volume", "playlist", "playlist-pos", "playlist-count", "media-title",
                   "chapter-list", "chapter", "ab-loop-a", "ab-loop-b", mpv.META, "user-data/hum/autoplay"):
             await self.c.observe(p, self.on_prop)
