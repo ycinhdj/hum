@@ -69,11 +69,15 @@ public class Widget extends AppWidgetProvider {
         return new File(d, name);
     }
 
+    /** Written to a temp file and renamed, so a render never reads a half-written image. */
     static void saveImage(Context c, String name, Bitmap b) {
-        try (FileOutputStream o = new FileOutputStream(file(c, name))) {
+        File tmp = file(c, name + ".tmp");
+        try (FileOutputStream o = new FileOutputStream(tmp)) {
             b.compress(Bitmap.CompressFormat.PNG, 100, o);
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            return;
         }
+        tmp.renameTo(file(c, name));
     }
 
     static Bitmap loadImage(Context c, String name) {
@@ -116,7 +120,7 @@ public class Widget extends AppWidgetProvider {
                 sizes.put(new SizeF(110, 110), build(c, s, img, R.layout.w_square));
                 sizes.put(new SizeF(180, 40), build(c, s, img, R.layout.w_strip));
                 sizes.put(new SizeF(180, 150), build(c, s, img, R.layout.w_card));
-                sizes.put(new SizeF(150, 270), build(c, s, img, R.layout.w_full));
+                sizes.put(new SizeF(170, 200), build(c, s, img, R.layout.w_full));
                 v = new RemoteViews(sizes);
             } else {
                 Bundle o = m.getAppWidgetOptions(id);
@@ -195,11 +199,15 @@ public class Widget extends AppWidgetProvider {
             v.setTextColor(R.id.artist, has ? lighten(accent) : 0x99FFFFFF);
         }
         if (layout == R.layout.w_card || layout == R.layout.w_full) {
-            String album = s.optString("album", "");
-            v.setTextViewText(R.id.album, album);
-            v.setViewVisibility(R.id.album, album.isEmpty() ? View.GONE : View.VISIBLE);
             int idx = s.optInt("index", -1), count = s.optInt("count", 0);
-            v.setTextViewText(R.id.label, !live ? "hum · paused" : count > 0 && idx >= 0 ? "hum · " + (idx + 1) + " of " + count : "hum");
+            if (layout == R.layout.w_card) {
+                String album = s.optString("album", "");
+                v.setTextViewText(R.id.album, album);
+                v.setViewVisibility(R.id.album, album.isEmpty() ? View.GONE : View.VISIBLE);
+                v.setTextViewText(R.id.label, !live ? "hum · paused" : count > 0 && idx >= 0 ? "hum · " + (idx + 1) + " of " + count : "hum");
+            } else {
+                v.setTextViewText(R.id.label, count > 0 && idx >= 0 ? (idx + 1) + " / " + count : "");
+            }
             double dur = s.optDouble("duration", 0), pos = s.optDouble("position", 0);
             v.setProgressBar(R.id.progress, 1000, dur > 0 ? (int) (1000 * Math.min(1, pos / dur)) : 0, false);
             if (Build.VERSION.SDK_INT >= 31) {
