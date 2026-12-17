@@ -44,7 +44,8 @@ YouTube music in your terminal. Made for Termux and herdr, and it runs on any Li
 
 ```sh
 pkg install mpv python python-pillow nodejs termux-api
-pip install -e .            # from a clone of this repo
+git clone https://github.com/ycinhdj/hum && cd hum
+pip install -e .
 ```
 
 `termux-api` (the package plus the Termux:API app) is optional: it gives you the notification and the wake lock.

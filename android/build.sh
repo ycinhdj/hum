@@ -16,11 +16,13 @@ d8 --release --min-api 26 --lib "$JAR" --output "$OUT/dex" $(find "$OUT/classes"
 cp "$OUT/base.apk" "$OUT/unsigned.apk"
 python3 -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1], \"a\", zipfile.ZIP_DEFLATED).write(sys.argv[2], \"classes.dex\")" "$OUT/unsigned.apk" "$OUT/dex/classes.dex"
 
+# a self-signed key made on first build, kept outside the repo; set HUM_KEYSTORE(_PASS) to use your own
 KS=${HUM_KEYSTORE:-$HOME/.config/hum/companion.keystore}
+PASS=${HUM_KEYSTORE_PASS:-humhum}
 if [ ! -f "$KS" ]; then
     mkdir -p "$(dirname "$KS")"
-    keytool -genkeypair -keystore "$KS" -storepass humhum -keypass humhum -alias hum -keyalg RSA -keysize 2048 \
+    keytool -genkeypair -keystore "$KS" -storepass "$PASS" -keypass "$PASS" -alias hum -keyalg RSA -keysize 2048 \
         -validity 10000 -dname "CN=hum companion" >/dev/null 2>&1
 fi
-apksigner sign --ks "$KS" --ks-pass pass:humhum --ks-key-alias hum --out hum-companion.apk "$OUT/unsigned.apk"
+apksigner sign --ks "$KS" --ks-pass "pass:$PASS" --ks-key-alias hum --out hum-companion.apk "$OUT/unsigned.apk"
 apksigner verify hum-companion.apk && ls -la hum-companion.apk
