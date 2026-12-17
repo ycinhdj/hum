@@ -191,8 +191,13 @@ public class HumService extends Service {
     void apply(JSONObject j) {
         String newVid = j.optString("vid", "");
         title = j.optString("title", newVid);
-        String chapter = j.optString("chapter_label", "");  // the subtitle names the chapter playing, if any
-        artist = chapter.isEmpty() ? j.optString("artist", "") : chapter;
+        artist = j.optString("artist", "");
+        JSONArray chs = j.optJSONArray("chapters");        // a video with chapters: the card's one line is the chapter
+        int ci = j.optInt("chapter", -1);                  // playing (the song, in a mix); the video's title goes below
+        if (chs != null && ci >= 0 && ci < chs.length()) {
+            artist = (ci + 1) + "/" + chs.length() + " · " + title;
+            title = chs.optJSONObject(ci).optString("title", title);
+        }
         album = j.optString("album", "");
         duration = (long) (j.optDouble("duration", 0) * 1000);
         playing = j.optBoolean("playing", false);
