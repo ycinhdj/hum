@@ -44,11 +44,14 @@ def peak_of(heat):
     return (i + 0.5) / len(heat)
 
 
+ACCENT = "#e650a0"                                       # the cover's colour (set_accent): the queue's ▶ wears it
+
+
 def item_prompt(it, mark=""):
     """Two lines: the title, then artist · album · length (dim), like a phone music app."""
     kind = it.get("type", "video")
     t = Text(no_wrap=True, overflow="ellipsis")
-    t.append(mark or (ICON.get(kind, "♪") + " "), "bold magenta" if mark.strip() else ("cyan" if kind == "video" else "magenta"))
+    t.append(mark or (ICON.get(kind, "♪") + " "), f"bold {ACCENT}" if mark.strip() else "grey50")
     t.append(it.get("title") or it.get("id") or "?", "bold")
     t.append("\n  ")
     sub = [x for x in (it.get("sub"), it.get("album") if kind == "video" else None) if x]
@@ -236,18 +239,20 @@ class Chapters(ModalScreen):
 class HumApp(App):
     TITLE = "hum"
     CSS = """
-    Screen { background: $background; scrollbar-color: rgb(168,85,247) 60%; scrollbar-color-hover: rgb(168,85,247);
-             scrollbar-color-active: rgb(255,95,162); scrollbar-background: $background; scrollbar-size-vertical: 1; }
+    * { scrollbar-color: $hum-accent 60%; scrollbar-color-hover: $hum-accent; scrollbar-color-active: $hum-accent-lit;
+        scrollbar-background: $background; scrollbar-background-hover: $background; scrollbar-background-active: $background;
+        scrollbar-size-vertical: 1; }
+    Screen { background: $background; }
     Tabs { height: 1; padding: 0 0; }
     ContentSwitcher { height: 1fr; }
     #browse, #queue, #history { layout: vertical; }
-    #search { border: round $primary 50%; height: 3; margin: 0 0; }
+    #search { border-title-color: $hum-accent; border-subtitle-color: $hum-accent 70%; border: round $hum-accent 50%; height: 3; margin: 0 0; }
     #search:focus { border: round magenta; }
     .head { height: 1; padding: 0 1; color: $text-muted; text-wrap: nowrap; text-overflow: ellipsis; }
     OptionList { height: 1fr; border: none; padding: 0 0; background: $background; text-wrap: nowrap; text-overflow: ellipsis; }
     OptionList:focus { border: none; }
-    OptionList > .option-list--option-highlighted { background: rgb(168,85,247) 30%; text-style: none; }
-    OptionList:focus > .option-list--option-highlighted { background: rgb(168,85,247) 45%; }
+    OptionList > .option-list--option-highlighted { background: $hum-accent 30%; text-style: none; }
+    OptionList:focus > .option-list--option-highlighted { background: $hum-accent 45%; }
     Bar { border-top: solid rgb(230,80,160); height: 5; }
     """
     BINDINGS = [
@@ -438,6 +443,12 @@ class HumApp(App):
         if target:
             self.query_one(target).focus()
 
+    def get_css_variables(self):
+        """$hum-accent follows the cover: the list highlight, scrollbars and search box wear the song's colour."""
+        acc = getattr(self, "accent", None) or (230, 80, 160)
+        lit = tuple(c + (255 - c) // 3 for c in acc)
+        return {**super().get_css_variables(), "hum-accent": "#%02x%02x%02x" % acc, "hum-accent-lit": "#%02x%02x%02x" % lit}
+
     def set_accent(self):
         f = self.covers.get(self.st.get("vid"))
         acc = art.accent(f) if f else (230, 80, 160)
@@ -445,6 +456,10 @@ class HumApp(App):
             self.accent = acc
             self.query_one(Bar).styles.border_top = ("solid", rgb(acc))
             self.query_one(Tabs).render_tabs(self.query_one(ContentSwitcher).current)
+            global ACCENT
+            ACCENT = "#%02x%02x%02x" % acc
+            self.refresh_css(animate=False)
+            self.fill_queue()
 
     def up_next(self):
         pos, pl = self.st.get("playlist-pos"), self.st.get("playlist") or []
