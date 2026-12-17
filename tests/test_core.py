@@ -87,3 +87,12 @@ def test_config_defaults(tmp_path, monkeypatch):
 def test_cli_version():
     out = subprocess.run([sys.executable, "-m", "hum", "--version"], capture_output=True, text=True, check=True)
     assert out.stdout.strip() == f"hum {__version__}"
+
+
+def test_enqueue_play_jumps_to_a_queued_copy():
+    it = [dict(id="bbbbbbbbbbb", title="b")]
+    ids = ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc", "bbbbbbbbbbb"]
+    assert mpv.enqueue_cmds(it, "play", pos=0, count=4, ids=ids)[-1] == ["playlist-play-index", 1]
+    assert mpv.enqueue_cmds(it, "play", pos=2, count=4, ids=ids)[-1] == ["playlist-play-index", 3]   # the next copy
+    assert mpv.enqueue_cmds(it, "play", pos=3, count=4, ids=ids[:2])[-1] == ["playlist-play-index", 1]   # else the first
+    assert not any(isinstance(c, dict) for c in mpv.enqueue_cmds(it, "play", pos=0, count=4, ids=ids))   # nothing loaded

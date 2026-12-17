@@ -34,13 +34,17 @@ def _load(it, flag, index=None):
     return c
 
 
-def enqueue_cmds(items, mode="append", pos=-1, count=0):
+def enqueue_cmds(items, mode="append", pos=-1, count=0, ids=()):
     """Commands that put video items in the queue; pos/count are the current playlist-pos and playlist-count.
     mode: append (end), next (after the current track), play (after the current track, and start it now),
-    replace (the items become the queue)."""
+    replace (the items become the queue). ids: the queue's video ids, in order: playing one song that is
+    already queued jumps to it (the first copy from the current track on) instead of adding another copy."""
     cmds = [["set_property", f"{META}/{it['id']}", _meta_of(it)] for it in items]
     if not items:
         return cmds
+    if mode == "play" and len(items) == 1 and items[0]["id"] in ids:
+        at = [i for i, v in enumerate(ids) if v == items[0]["id"]]
+        return cmds + [["playlist-play-index", next((i for i in at if i >= (pos or 0)), at[0])]]
     if mode == "replace":
         cmds += [_load(it, "replace" if i == 0 else "append") for i, it in enumerate(items)]
     elif mode in ("next", "play"):
@@ -56,11 +60,16 @@ def enqueue_cmds(items, mode="append", pos=-1, count=0):
 async def aenqueue(c, items, mode):
     """enqueue_cmds for the async client (reads the current position first)."""
     pos, count = await c.get("playlist-pos", -1), await c.get("playlist-count", 0)
-    await c.run(enqueue_cmds(items, mode, pos, count))
+    await c.run(enqueue_cmds(items, mode, pos, count, _ids(await c.get("playlist", []))))
 
 
 def enqueue(c, items, mode):
-    c.run(enqueue_cmds(items, mode, c.get("playlist-pos", -1), c.get("playlist-count", 0)))
+    c.run(enqueue_cmds(items, mode, c.get("playlist-pos", -1), c.get("playlist-count", 0), _ids(c.get("playlist", []))))
+
+
+def _ids(playlist):
+    from .yt import vid_of
+    return [vid_of(e.get("filename", "")) for e in playlist or []]
 
 
 def _wire(cmd, rid):
