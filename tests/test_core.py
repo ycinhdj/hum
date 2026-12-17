@@ -115,6 +115,14 @@ def test_chapters_parse_span_and_modes():
     assert C.label(chs, 1) == "2/3 · B" and C.label(chs, -1) == ""
 
 
+def test_chapter_titles_lose_wrapping_quotes():
+    from hum.chapters import clean
+    assert clean('1.."Wildlife Analysis"') == "Wildlife Analysis"
+    assert clean("“Teardrop”") == "Teardrop"
+    assert clean('"Heroes" - David Bowie') == '"Heroes" - David Bowie'
+    assert clean('""') == '""'
+
+
 def test_chapter_titles_lose_uploader_numbering():
     from hum.chapters import clean
     assert [clean(t) for t in ("3..Scuba - A", "03 - Song", "[12:34] Song", "2. Elements", "7) Track")] == ["Scuba - A", "Song", "Song", "Elements", "Track"]

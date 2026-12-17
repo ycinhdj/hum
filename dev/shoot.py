@@ -122,8 +122,17 @@ async def shoot(outdir, size, plans):
                 if k.startswith("seek:") and os.environ.get("SEEK", "1") == "0":   # SEEK=0: leave playback alone
                     continue
                 if k.startswith("seek:"):
+                    for _ in range(60):                    # the stream may still be resolving
+                        if app.st.get("duration"):
+                            break
+                        await pilot.pause(0.5)
                     await app.c.command("seek", float(k[5:]), "absolute")
                     await pilot.pause(1.5)
+                    continue
+                if k == "loop-on":                         # loop the playing chapter unless it already loops
+                    from hum import chapters
+                    if chapters.mode(app.st.get("loop-file"), app.st.get("ab-loop-a")) != "chapter":
+                        await pilot.press("l")
                     continue
                 if k.startswith("type:"):
                     await pilot.press(*k[5:])
@@ -146,4 +155,10 @@ if __name__ == "__main__":
         ("lyrics", ["4", "seek:122"], 2),
         ("queue", ["2"], 2),
     ]
+    if os.environ.get("PLAN") == "chapters":       # a chaptered video playing (isolated player only: `l` loops a chapter)
+        at = os.environ.get("AT", "1500")
+        plans = [
+            ("chapters", ["seek:" + at, "6", "loop-on", "seek:" + at], 4),
+            ("chapters-player", ["3"], 4),
+        ]
     asyncio.run(shoot(out, (50, 40), plans))

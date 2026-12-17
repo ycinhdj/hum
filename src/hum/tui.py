@@ -84,21 +84,22 @@ class Tabs(Static):
     """The tab strip; on narrow screens it drops the numbers, then the badge."""
 
     def layout_for(self, width):
-        full = 5 + sum(len(label) + 5 for _, label in TABS)
-        if width >= full:
-            return True, True
-        if width >= full - 2 * len(TABS):
-            return True, False
-        return False, False
+        """(badge, numbers, gap) for the widest strip that fits: drop the numbers, the badge, then the gaps."""
+        labels = sum(len(label) for _, label in TABS)
+        n = len(TABS)
+        for badge, numbers, gap in ((True, True, 1), (True, False, 1), (False, False, 1)):
+            if (5 if badge else 0) + labels + n * (2 + (2 if numbers else 0) + gap) <= width:
+                return badge, numbers, gap
+        return False, False, 0
 
     def render_tabs(self, current):
         acc = rgb(self.app.accent)
-        badge, numbers = self.layout_for(self.size.width or 80)
+        badge, numbers, gap = self.layout_for(self.size.width or 80)
         t = Text(no_wrap=True, overflow="crop")
         if badge:
             t.append(" hum ", "bold black on " + acc)
         for i, (key, label) in enumerate(TABS):
-            t.append(" ")
+            t.append(" " * gap)
             text = f" {i + 1} {label} " if numbers else f" {label} "
             t.append(text, f"bold black on {acc}" if key == current else "grey62")
         self.update(t)
@@ -107,14 +108,14 @@ class Tabs(Static):
         self.render_tabs(self.app.query_one(ContentSwitcher).current)
 
     def on_click(self, ev: events.Click):
-        badge, numbers = self.layout_for(self.size.width)
+        badge, numbers, gap = self.layout_for(self.size.width)
         x = 5 if badge else 0
         for key, label in TABS:
             w = len(label) + (4 if numbers else 2)
-            if x + 1 <= ev.x < x + 1 + w:
+            if x + gap <= ev.x < x + gap + w:
                 self.app.show(key)
                 return
-            x += w + 1
+            x += w + gap
 
 
 class Bar(Widget):
@@ -163,8 +164,9 @@ class Bar(Widget):
         left = f"{fmt(pos)} / {fmt(dur)}"
         chap = st.get("chapter")
         cl = st.get("chapter-list") or []
+        chap_no = chap_name = ""
         if isinstance(chap, int) and 0 <= chap < len(cl):
-            left += f"  §{chap + 1}/{len(cl)} {cl[chap].get('title', '')}"
+            chap_no, chap_name = f"  §{chap + 1}/{len(cl)}", chapters.clean(cl[chap].get("title") or "")
         flags = []
         if loop:
             flags.append("⟲ chapter")
@@ -178,6 +180,13 @@ class Bar(Widget):
             flags.append(f"{(n if n is not None and n >= 0 else 0) + 1}/{cnt}")
         right = "  ".join(flags)
         room = max(0, w - len(right) - 1)
+        full = left + chap_no + " " + chap_name if chap_name else left + chap_no
+        if len(full) <= room:
+            left = full
+        elif chap_name and room - len(left + chap_no) - 1 >= 8:      # the name, cut short with an ellipsis
+            left = (left + chap_no + " " + chap_name)[:room - 1] + "…"
+        elif len(left + chap_no) <= room:                            # too narrow for the name: just §7/18
+            left += chap_no
         t3.append(left[:room].ljust(room), "grey70")
         t3.append(" " + right, "grey58")
         if tc:
@@ -798,8 +807,8 @@ class HumApp(App):
             opts.append(Option(Text.assemble(
                 (" ⟲  ", "bold " + acc if lit else "grey50"),
                 ("▶ " if now else "  ", "bold " + acc),
-                (f"{i + 1:>{w}}  ", "grey50"), (f"{fmt(c['start']):>{tw}}  ", "grey50"),
-                (c["title"], "bold " + acc if now else ""), (f"  {fmt(c['end'] - c['start'])}", "grey42"))))
+                (f"{i + 1:>{w}}  ", "grey85" if now else "grey58"), (f"{fmt(c['start']):>{tw}}  ", "grey85" if now else "grey58"),
+                (c["title"], "bold " + acc if now else ""), (f"  {fmt(c['end'] - c['start'])}", "grey85" if now else "grey50"))))
         keep = ol.highlighted
         ol.clear_options()
         ol.add_options(opts)

@@ -17,7 +17,7 @@ from rich.text import Text
 from textual import events
 from textual.widget import Widget
 
-from . import art
+from . import chapters, art
 
 WHITE = (245, 245, 248)
 SOFT = (196, 196, 206)
@@ -230,7 +230,7 @@ class Stage(Widget):
         cl = st.get("chapter-list") or []
         ch = st.get("chapter")
         if isinstance(ch, int) and 0 <= ch < len(cl) and tw > 24:   # the chapter playing: tap for the list
-            name = f"§{ch + 1}/{len(cl)}  " + (cl[ch].get("title") or f"part {ch + 1}") + ("  ⟲" if loop else "")
+            name = f"§{ch + 1}/{len(cl)}  " + (chapters.clean(cl[ch].get("title") or "") or f"Part {ch + 1}") + ("  ⟲" if loop else "")
             cv.center(y, name, DIM, x0=tx + 7, w=tw - 14)
             self.hits.append(("rect", y, y + 1, tx + 7, tx + tw - 7, "chapters"))
         y += 2

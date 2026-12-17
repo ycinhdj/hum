@@ -34,6 +34,8 @@ YouTube music in your terminal. Made on Termux, and it runs on any Linux box wit
   progress, heatmap and chapter ticks, and buttons. It also holds a wake lock while playing, and reopens the audio output when Bluetooth or
   headphones come and go.
 
+<p align="center"><img src="docs/chapters.png" alt="the chapters tab looping Turquoise Hexagon Sun, and the player with the chapter ticks on its seek bar" width="80%"></p>
+
 ## Install
 
 ```sh

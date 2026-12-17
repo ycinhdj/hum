@@ -14,6 +14,9 @@ _NUM = re.compile(r"^\s*(?:\[\d{1,2}(?::\d{2}){1,2}\]\s*|\d{1,2}(?::\d{2}){1,2}\
 def clean(title):
     """Drop the uploader's own numbering and timestamps ("3..Song", "03 - Song", "[12:34] Song"): hum numbers them."""
     t = _NUM.sub("", title or "", count=1).strip()
+    for a, b in ('""', "“”", "''", "‘’"):           # a name wrapped whole in quotes ('1.."Roygbiv"') loses them
+        if len(t) > 2 and t[0] == a and t[-1] == b and a not in t[1:-1] and b not in t[1:-1]:
+            t = t[1:-1].strip()
     return t or (title or "").strip()
 
 FLAG = "user-data/hum/loop-chapter"
