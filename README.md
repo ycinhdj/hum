@@ -1,0 +1,104 @@
+# hum
+
+YouTube music in your terminal. Made for Termux and herdr, and it runs on any Linux box with mpv.
+
+```
+ hum   1 search   2 queue   3 now   4 history
+ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ One More Time (Radio Edit)
+ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ Daft Punk
+ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ most replayed ≈ 1:05  (m)
+                    One more time, we're gonna celebrate
+                   Oh yeah, alright, don't stop the dancing
+────────────────────────────────────────────────────────────
+ ▶ One More Time (Radio Edit)  Daft Punk
+ █▆▆▆▆▆▇▇▇▇▇▇▇▆▆▆▅▅▅▅▅▄▄▄▄▄▄▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▂▂▁▁▁▁
+ ━━━━━●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ 0:29 / 5:20                        ∞ radio  vol 30  3/16
+```
+
+- **Search** YouTube Music (songs, artists, albums, playlists) or plain YouTube (`ctrl+t`), with live completions. Or paste any
+  YouTube / YouTube Music link: a video, playlist, album, channel or `@handle`.
+- **Browse** artist pages, albums, playlists and channels; `esc` goes back.
+- **Queue**: play now, play next, add, play all, reorder, shuffle the upcoming tracks, remove.
+- **Radio**: `r` starts a YouTube Music radio from any song. With autoplay on (`R`), the queue never runs dry: when the
+  last track starts, its radio is appended, minus anything you just heard.
+- **Synced lyrics** (YouTube Music's own, then [LRCLIB](https://lrclib.net)), scrolling with the song.
+- **Most replayed**: YouTube's heatmap drawn over the seek bar; `m` jumps to the peak.
+- **Chapters**: marked on the seek bar; `c` lists them, `L` loops one (handy for long mixes), or repeats the track.
+- **SponsorBlock**: skips the non-music parts of music videos (intros, talking). The lookup sends only a 4-character
+  hash prefix, never the video id.
+- **Cover art** in half-block pixels: any truecolor terminal, no sixel needed.
+- **Keeps playing** when you close it: playback lives in a background mpv. Quit and reopen, or drive it from the shell.
+  The queue and position survive restarts, and even a phone reboot.
+- **Android**: media notification with lock-screen controls and cover art (Termux:API), plus a wake lock while playing.
+
+## Install (Termux)
+
+```sh
+pkg install mpv python python-pillow nodejs termux-api
+pip install -e .            # from a clone of this repo
+```
+
+`termux-api` (the package plus the Termux:API app) is optional: it gives you the notification and the wake lock.
+YouTube needs a JavaScript runtime for its player challenges, and hum points yt-dlp at `node`.
+
+On other Linux: `mpv`, `node` (or `deno`) and Python 3.11+, then `pip install .`.
+
+## Use
+
+```sh
+hum                          # the player
+hum play daft punk one more time
+hum play https://youtu.be/…  # or any YouTube link
+hum add portishead roads     # end of the queue
+hum next-up teardrop         # right after this song
+hum radio                    # radio from what is playing
+hum toggle | next | prev | stop | status | queue
+hum vol +5 | seek -10 | autoplay off
+hum quit                     # stop the music and the background player
+```
+
+### Keys
+
+| | |
+|---|---|
+| `space` | play / pause |
+| `.` `,` | next / previous |
+| `←` `→` | seek 10 s |
+| `+` `-` | volume |
+| `/` | search (`ctrl+t` switches YouTube Music / YouTube) |
+| `tab`, `1`–`4` | search · queue · now · history |
+| `enter` | play now (or open an album, artist or playlist) |
+| `n` / `a` | play next / add to the queue (works on albums and playlists too) |
+| `P` / `A` | play all / add all from the page |
+| `r` / `R` | radio from the song / autoplay radio on or off |
+| `c` · `L` · `m` | chapters · loop chapter or track · jump to the most replayed part |
+| queue: `d` `J` `K` `s` `C` | remove · move down / up · shuffle upcoming · clear |
+| `q` / `Q` | close (music keeps playing) / stop everything |
+
+The mouse works too: click tabs, rows and the seek bar.
+
+## Config
+
+`~/.config/hum/config.toml`, every key optional:
+
+```toml
+volume = 70            # first-run volume (after that, the last one is kept)
+autoplay = true        # radio top-up when the queue runs out
+radio_batch = 10
+sponsorblock = true
+notification = true    # Android media notification
+wake_lock = true
+scope = "music"        # or "video"
+mpv_args = []          # e.g. ["--af=loudnorm"]
+```
+
+## How it works
+
+`hum daemon` (started on demand) runs `mpv --idle` with a JSON IPC socket at `~/.local/state/hum/mpv.sock`. mpv's
+playlist **is** the queue, and track metadata lives in mpv's `user-data/hum/meta`, so the TUI, the CLI and the
+notification buttons all talk to the same player. The daemon watches it for radio top-ups, SponsorBlock skips, history
+(`history.jsonl`), the notification and saving the queue. YouTube Music lookups use
+[ytmusicapi](https://github.com/sigma67/ytmusicapi), and streams go through mpv's yt-dlp hook.
+
+The YouTube layer is ported from pi-eq, a Raspberry Pi music hub.

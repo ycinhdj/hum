@@ -1,0 +1,25 @@
+"""~/.config/hum/config.toml (every key optional)."""
+import tomllib
+
+from . import paths
+
+DEFAULTS = dict(
+    volume=70,            # start volume (0-130)
+    autoplay=True,        # when the queue runs out, continue with the last track's radio
+    radio_batch=10,       # tracks added per radio top-up
+    sponsorblock=True,    # skip non-music parts of music videos (SponsorBlock "music_offtopic")
+    notification=True,    # Android media notification with lock screen controls (needs Termux:API)
+    wake_lock=True,       # hold a Termux wake lock while playing, so the screen-off CPU sleep can't stall audio
+    scope="music",        # default search: "music" (YouTube Music) or "video" (YouTube)
+    mpv_args=[],          # extra mpv options, e.g. ["--af=loudnorm"]
+)
+
+
+def load():
+    c = dict(DEFAULTS)
+    try:
+        with open(paths.config("config.toml"), "rb") as f:
+            c.update({k: v for k, v in tomllib.load(f).items() if k in DEFAULTS})
+    except FileNotFoundError:
+        pass
+    return c

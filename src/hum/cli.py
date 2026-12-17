@@ -1,0 +1,166 @@
+"""hum's command line: `hum` opens the player; the subcommands drive it from scripts, widgets and notifications."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+from . import __version__, daemon, mpv, yt
+
+HELP = """\
+hum                       open the player (starts playback daemon if needed)
+hum play [QUERY|URL]      play now (best YouTube Music match, or a link); no argument = resume
+hum add QUERY|URL         add to the end of the queue
+hum next-up QUERY|URL     play after the current track
+hum radio [QUERY|URL]     start a radio (from the current track if no argument)
+hum pause | toggle | next | prev | stop
+hum seek [+|-]SECONDS     relative seek; plain number = absolute
+hum vol [+|-]N            volume
+hum autoplay on|off       radio top-up when the queue runs out
+hum status [--json]       what is playing
+hum queue                 the queue
+hum quit                  stop playback and the daemon
+"""
+
+
+def _items(arg):
+    """QUERY or URL -> list of video items."""
+    if yt.is_link(arg):
+        kind, v = yt.resolve(arg)
+        return [v] if kind == "video" else [i for s in v["sections"] for i in s["items"] if i["type"] == "video"]
+    res = yt.search(arg, "music")
+    songs = next((s["items"] for s in res["sections"] if s["title"] == "songs"), [])
+    if not songs:
+        res = yt.search(arg, "video")
+        songs = res["sections"][0]["items"] if res["sections"] else []
+    if not songs:
+        raise SystemExit(f"hum: nothing found for {arg!r}")
+    return songs[:1]
+
+
+def _client():
+    if not daemon.ensure():
+        raise SystemExit("hum: could not start mpv (see ~/.local/state/hum/mpv.log)")
+    return mpv.Client()
+
+
+def _fmt(t):
+    if t is None:
+        return "--:--"
+    t = int(t)
+    return f"{t // 3600}:{t // 60 % 60:02d}:{t % 60:02d}" if t >= 3600 else f"{t // 60}:{t % 60:02d}"
+
+
+def status(c, as_json=False):
+    path = c.get("path")
+    vid = yt.vid_of(path or "")
+    meta = (c.get(f"{mpv.META}/{vid}") if vid else None) or {}
+    st = dict(id=vid, title=meta.get("title") or c.get("media-title"), artist=meta.get("sub"),
+              position=c.get("time-pos"), duration=c.get("duration") or meta.get("duration"),
+              paused=c.get("pause"), volume=c.get("volume"), queue_pos=c.get("playlist-pos"), queue_len=c.get("playlist-count"),
+              autoplay=c.get("user-data/hum/autoplay"))
+    if as_json:
+        print(json.dumps(st, ensure_ascii=False))
+    elif not vid:
+        print("nothing playing")
+    else:
+        icon = "⏸" if st["paused"] else "▶"
+        print(f"{icon} {st['title']}" + (f" — {st['artist']}" if st["artist"] else ""))
+        print(f"  {_fmt(st['position'])} / {_fmt(st['duration'])}   track {st['queue_pos'] + 1}/{st['queue_len']}   vol {int(st['volume'] or 0)}")
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if not argv or argv[0] in ("ui", "tui"):
+        from .tui import run
+        return run()
+    if argv[0] in ("-h", "--help", "help"):
+        print(HELP, end="")
+        return
+    if argv[0] in ("-V", "--version"):
+        print(f"hum {__version__}")
+        return
+    if argv[0] == "daemon":
+        return daemon.main()
+    p = argparse.ArgumentParser(prog="hum", usage=HELP, add_help=False)
+    p.add_argument("cmd")
+    p.add_argument("rest", nargs="*")
+    p.add_argument("--json", action="store_true")
+    a = p.parse_args(argv)
+    arg = " ".join(a.rest).strip()
+    cmd = a.cmd
+
+    if cmd == "quit":
+        if daemon.running():
+            mpv.Client().command("quit")
+        return
+    if cmd in ("status", "queue") and not daemon.running():
+        print("hum is not running")
+        return
+
+    c = _client()
+    if cmd == "play" and not arg or cmd == "resume":
+        c.command("set_property", "pause", False)
+    elif cmd in ("play", "add", "next-up"):
+        items = _items(arg)
+        mpv.enqueue(c, items, dict(play="play", add="append", **{"next-up": "next"})[cmd])
+        c.command("set_property", "pause", False) if cmd == "play" else None
+        print(("playing " if cmd == "play" else "queued ") + ", ".join(i.get("title") or i["id"] for i in items[:3])
+              + (f" (+{len(items) - 3})" if len(items) > 3 else ""))
+    elif cmd == "radio":
+        if arg:
+            seed = _items(arg)[0]
+        else:
+            vid = yt.vid_of(c.get("path") or "")
+            if not vid:
+                raise SystemExit("hum: nothing playing to start a radio from")
+            seed = dict(id=vid, **(c.get(f"{mpv.META}/{vid}") or {}))
+        tracks = yt.radio(seed["id"])
+        if arg:
+            mpv.enqueue(c, [seed] + tracks, "replace")
+        else:
+            c.command("playlist-clear")                    # keep the current track, replace what follows
+            mpv.enqueue(c, tracks, "append")
+        c.command("set_property", "pause", False)
+        print(f"radio: {seed.get('title') or seed['id']} (+{len(tracks)})")
+    elif cmd == "pause":
+        c.command("set_property", "pause", True)
+    elif cmd == "toggle":
+        c.command("cycle", "pause")
+    elif cmd == "next":
+        c.command("playlist-next", "force")
+    elif cmd in ("prev", "previous"):
+        if (c.get("time-pos") or 0) > 5:
+            c.command("seek", 0, "absolute")
+        else:
+            c.command("playlist-prev", "force")
+    elif cmd == "stop":
+        c.command("stop")
+    elif cmd == "seek":
+        if arg[:1] in "+-" and arg:
+            c.command("seek", float(arg), "relative")
+        else:
+            c.command("seek", float(arg or 0), "absolute")
+    elif cmd in ("vol", "volume"):
+        if not arg:
+            print(int(c.get("volume") or 0))
+        elif arg[:1] in "+-":
+            c.command("add", "volume", float(arg))
+        else:
+            c.command("set_property", "volume", float(arg))
+    elif cmd == "autoplay":
+        on = {"on": True, "off": False}.get(arg, not c.get("user-data/hum/autoplay"))
+        c.command("set_property", "user-data/hum/autoplay", on)
+        print("autoplay", "on" if on else "off")
+    elif cmd == "status":
+        status(c, a.json)
+    elif cmd == "queue":
+        meta = c.get(mpv.META) or {}
+        for i, e in enumerate(c.get("playlist") or []):
+            vid = yt.vid_of(e.get("filename", ""))
+            m = meta.get(vid) or {}
+            mark = "▶" if e.get("current") else " "
+            print(f"{mark} {i + 1:3d}  {m.get('title') or e.get('title') or e.get('filename')}" + (f" — {m['sub']}" if m.get("sub") else ""))
+    else:
+        print(HELP, end="", file=sys.stderr)
+        raise SystemExit(2)

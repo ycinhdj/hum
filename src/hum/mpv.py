@@ -1,0 +1,203 @@
+"""mpv JSON IPC clients (sync for the CLI, asyncio for the TUI and daemon) and the queue commands they share.
+
+All of hum's shared state lives in the mpv process: the playlist is the queue, and track metadata
+(title, artist, thumb, length) sits in mpv's user-data/hum/meta map, so every client sees the same thing.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import socket as _socket
+import time
+
+from . import paths, yt
+
+META = "user-data/hum/meta"
+
+
+class MpvError(Exception):
+    pass
+
+
+def _meta_of(item):
+    keep = ("title", "sub", "artists", "album", "duration", "thumb")
+    return {k: item[k] for k in keep if item.get(k) is not None}
+
+
+def _load(it, flag, index=None):
+    title = it.get("title") or it["id"]
+    if it.get("sub"):
+        title = f"{it['sub']} - {title}"
+    c = dict(name="loadfile", url=yt.watch_url(it["id"]), flags=flag, options={"force-media-title": title})
+    if index is not None:
+        c["index"] = index
+    return c
+
+
+def enqueue_cmds(items, mode="append", pos=-1, count=0):
+    """Commands that put video items in the queue; pos/count are the current playlist-pos and playlist-count.
+    mode: append (end), next (after the current track), play (after the current track, and start it now),
+    replace (the items become the queue)."""
+    cmds = [["set_property", f"{META}/{it['id']}", _meta_of(it)] for it in items]
+    if not items:
+        return cmds
+    if mode == "replace":
+        cmds += [_load(it, "replace" if i == 0 else "append") for i, it in enumerate(items)]
+    elif mode in ("next", "play"):
+        at = pos + 1 if pos is not None and pos >= 0 else count
+        cmds += [_load(it, "insert-at", at + i) for i, it in enumerate(items)]
+        if mode == "play":
+            cmds.append(["playlist-play-index", at])
+    else:
+        cmds += [_load(it, "append-play") for it in items]
+    return cmds
+
+
+async def aenqueue(c, items, mode):
+    """enqueue_cmds for the async client (reads the current position first)."""
+    pos, count = await c.get("playlist-pos", -1), await c.get("playlist-count", 0)
+    await c.run(enqueue_cmds(items, mode, pos, count))
+
+
+def enqueue(c, items, mode):
+    c.run(enqueue_cmds(items, mode, c.get("playlist-pos", -1), c.get("playlist-count", 0)))
+
+
+def _wire(cmd, rid):
+    msg = {"command": cmd, "request_id": rid}
+    return (json.dumps(msg, ensure_ascii=False) + "\n").encode()
+
+
+class Client:
+    """Blocking client: one request at a time."""
+
+    def __init__(self, path=None, timeout=10):
+        self.s = _socket.socket(_socket.AF_UNIX)
+        self.s.settimeout(timeout)
+        self.s.connect(path or paths.socket())
+        self.buf = b""
+        self.rid = 0
+
+    def command(self, *cmd):
+        c = cmd[0] if len(cmd) == 1 and isinstance(cmd[0], (dict, list)) else list(cmd)
+        self.rid += 1
+        self.s.sendall(_wire(c, self.rid))
+        while True:
+            while b"\n" not in self.buf:
+                chunk = self.s.recv(65536)
+                if not chunk:
+                    raise MpvError("mpv closed the connection")
+                self.buf += chunk
+            line, self.buf = self.buf.split(b"\n", 1)
+            msg = json.loads(line)
+            if msg.get("request_id") == self.rid:
+                if msg.get("error") != "success":
+                    raise MpvError(f"{c}: {msg.get('error')}")
+                return msg.get("data")
+
+    def get(self, prop, default=None):
+        try:
+            return self.command("get_property", prop)
+        except MpvError:
+            return default
+
+    def run(self, cmds):
+        for c in cmds:
+            self.command(c)
+
+    def close(self):
+        self.s.close()
+
+
+class AsyncClient:
+    """asyncio client: concurrent requests, property observers and event callbacks."""
+
+    def __init__(self, path=None):
+        self.path = path or paths.socket()
+        self.rid = 0
+        self.pending: dict[int, asyncio.Future] = {}
+        self.observers: dict[int, callable] = {}
+        self.event_cbs = []
+        self.reader = self.writer = None
+        self.task = None
+        self.closed = asyncio.Event()
+
+    async def connect(self):
+        self.reader, self.writer = await asyncio.open_unix_connection(self.path, limit=16 * 1024 * 1024)
+        self.task = asyncio.create_task(self._read())
+        return self
+
+    async def _read(self):
+        try:
+            while True:
+                line = await self.reader.readline()
+                if not line:
+                    break
+                try:
+                    msg = json.loads(line)
+                except ValueError:
+                    continue
+                if "request_id" in msg and msg["request_id"] in self.pending:
+                    fut = self.pending.pop(msg["request_id"])
+                    if not fut.done():
+                        if msg.get("error") == "success":
+                            fut.set_result(msg.get("data"))
+                        else:
+                            fut.set_exception(MpvError(msg.get("error")))
+                elif msg.get("event") == "property-change":
+                    cb = self.observers.get(msg.get("id"))
+                    if cb:
+                        cb(msg.get("name"), msg.get("data"))
+                elif "event" in msg:
+                    for cb in list(self.event_cbs):
+                        cb(msg)
+        finally:
+            for f in self.pending.values():
+                if not f.done():
+                    f.set_exception(MpvError("mpv went away"))
+            self.pending.clear()
+            self.closed.set()
+
+    async def command(self, *cmd):
+        if self.closed.is_set():
+            raise MpvError("mpv went away")
+        c = cmd[0] if len(cmd) == 1 and isinstance(cmd[0], (dict, list)) else list(cmd)
+        self.rid += 1
+        fut = asyncio.get_running_loop().create_future()
+        self.pending[self.rid] = fut
+        self.writer.write(_wire(c, self.rid))
+        await self.writer.drain()
+        return await fut
+
+    async def get(self, prop, default=None):
+        try:
+            return await self.command("get_property", prop)
+        except MpvError:
+            return default
+
+    async def run(self, cmds):
+        for c in cmds:
+            await self.command(c)
+
+    async def observe(self, prop, cb):
+        oid = len(self.observers) + 1
+        self.observers[oid] = cb
+        await self.command("observe_property", oid, prop)
+
+    def on_event(self, cb):
+        self.event_cbs.append(cb)
+
+    def close(self):
+        if self.writer:
+            self.writer.close()
+
+
+def wait_socket(path=None, timeout=10.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        try:
+            Client(path, timeout=2).close()
+            return True
+        except OSError:
+            time.sleep(0.1)
+    return False

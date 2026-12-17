@@ -1,0 +1,306 @@
+"""The background half of hum: it owns mpv and keeps playing when the TUI is closed.
+
+It starts mpv (idle, audio only, JSON IPC), then watches it:
+  * autoplay: when the last track in the queue starts, it appends that track's YouTube Music radio
+  * SponsorBlock: skips the non-music parts of music videos (intros, talking, outros)
+  * Android: a media notification (lock screen controls, cover art) and a wake lock while playing
+  * history: every track that plays is appended to history.jsonl
+The daemon exits when mpv does (`hum quit`).
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+from . import art, config, mpv, paths, yt
+
+
+def mpv_args(sock):
+    c = config.load()
+    return ["mpv", "--idle=yes", "--no-video", "--no-terminal", "--force-window=no",
+            f"--input-ipc-server={sock}",
+            "--ytdl-format=bestaudio/best",
+            "--ytdl-raw-options-append=js-runtimes=node",
+            "--prefetch-playlist=yes", "--cache=yes", "--demuxer-max-bytes=64MiB",
+            f"--volume={saved_volume(c['volume'])}", "--volume-max=130",
+            f"--log-file={paths.state('mpv.log')}", *c["mpv_args"]]
+
+
+def saved_volume(default):
+    try:
+        with open(paths.state("volume")) as f:
+            return max(0, min(130, int(float(f.read()))))
+    except (OSError, ValueError):
+        return default
+
+
+def running():
+    try:
+        mpv.Client(timeout=2).close()
+        return True
+    except OSError:
+        return False
+
+
+def ensure():
+    """Start the daemon (and mpv) unless it is already up. Returns True once the socket answers."""
+    if running():
+        return True
+    log = open(paths.state("daemon.log"), "a")
+    subprocess.Popen([sys.executable, "-m", "hum", "daemon"], stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                     start_new_session=True, close_fds=True)
+    if not mpv.wait_socket(timeout=15):
+        return False
+    end = time.time() + 15                                 # the daemon restores the last queue first
+    while time.time() < end:
+        try:
+            c = mpv.Client(timeout=2)
+            ready = c.get("user-data/hum/ready")
+            c.close()
+            if ready:
+                return True
+        except OSError:
+            pass
+        time.sleep(0.1)
+    return True
+
+
+class Daemon:
+    def __init__(self):
+        self.cfg = config.load()
+        self.c: mpv.AsyncClient | None = None
+        self.vid = None
+        self.paused = True
+        self.skips = {}
+        self.radio_done = set()
+        self.wakelock = False
+        self.notify_task = None
+        self.notify_line = None
+        self.has_api = bool(shutil.which("termux-notification"))
+        self.saved_t = 0.0
+        self.restoring = False
+
+    # -------------------------------------------------------------- lifecycle
+    async def run(self):
+        sock = paths.socket()
+        if running():
+            print("hum: already running", file=sys.stderr)
+            return
+        try:
+            os.unlink(sock)
+        except FileNotFoundError:
+            pass
+        proc = await asyncio.create_subprocess_exec(*mpv_args(sock), stdin=subprocess.DEVNULL,
+                                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if not await asyncio.to_thread(mpv.wait_socket, sock, 15):
+            proc.kill()
+            raise SystemExit("hum: mpv did not start (see mpv.log)")
+        self.c = await mpv.AsyncClient(sock).connect()
+        await self.c.command("set_property", "user-data/hum/autoplay", self.cfg["autoplay"])
+        await self.c.command("set_property", mpv.META, {})
+        await self.restore()
+        await self.c.command("set_property", "user-data/hum/ready", True)
+        await self.c.observe("path", self.on_path)
+        await self.c.observe("pause", self.on_pause)
+        await self.c.observe("idle-active", self.on_idle)
+        await self.c.observe("volume", self.on_volume)
+        await self.c.observe("playlist", lambda *_: self.spawn(self.save()))
+        await self.c.observe("playlist-pos", lambda *_: self.spawn(self.save()))
+        await self.c.observe("playlist-pos", lambda *_: self.spawn(self.check_autoplay()))
+        await self.c.observe("playlist-count", lambda *_: self.spawn(self.check_autoplay()))
+        if self.cfg["sponsorblock"]:
+            await self.c.observe("time-pos/full", self.on_time)
+        print(f"hum daemon: mpv pid {proc.pid}, socket {sock}", flush=True)
+        await asyncio.wait([asyncio.create_task(proc.wait()), asyncio.create_task(self.c.closed.wait())],
+                           return_when=asyncio.FIRST_COMPLETED)
+        if proc.returncode is None:
+            proc.terminate()
+        self.cleanup()
+
+    def cleanup(self):
+        if self.has_api:
+            subprocess.run(["termux-notification-remove", "hum"], timeout=10)
+        self.set_wakelock(False)
+        try:
+            os.unlink(paths.socket())
+        except FileNotFoundError:
+            pass
+
+    def spawn(self, coro):
+        t = asyncio.ensure_future(coro)
+        t.add_done_callback(_report)
+
+    # -------------------------------------------------------------- events
+    def on_path(self, _, path):
+        self.vid = yt.vid_of(path) if path else None
+        if self.vid:
+            self.spawn(self.track_started(self.vid))
+        self.spawn(self.notify())
+
+    def on_pause(self, _, paused):
+        self.paused = bool(paused)
+        self.spawn(self.notify())
+        self.set_wakelock(not self.paused and self.vid is not None)
+
+    def on_volume(self, _, v):
+        if v is not None:
+            with open(paths.state("volume"), "w") as f:
+                f.write(str(int(v)))
+
+    def on_idle(self, _, idle):
+        if idle:
+            self.vid = None
+            self.set_wakelock(False)
+            self.spawn(self.notify())
+
+    def on_time(self, _, t):
+        if t is None or not self.vid:
+            return
+        if abs(t - self.saved_t) >= 10:
+            self.saved_t = t
+            self.spawn(self.save())
+        for s in self.skips.get(self.vid) or ():
+            if s["start"] <= t < s["end"] - 1:
+                self.spawn(self.c.command("seek", s["end"], "absolute"))
+                self.spawn(self.c.command("show-text", "skipped non-music part"))
+                break
+
+    # -------------------------------------------------------------- queue survives restarts
+    async def save(self):
+        if self.restoring:
+            return
+        pl = await self.c.get("playlist", [])
+        meta = await self.c.get(mpv.META, {}) or {}
+        ids = [yt.vid_of(e.get("filename", "")) for e in pl]
+        state = dict(pos=await self.c.get("playlist-pos", -1), time=await self.c.get("time-pos", 0) or 0,
+                     items=[dict(id=v, **(meta.get(v) or {})) for v in ids if v])
+        tmp = paths.state("queue.json.tmp")
+        with open(tmp, "w") as f:
+            json.dump(state, f, ensure_ascii=False)
+        os.replace(tmp, paths.state("queue.json"))
+
+    async def restore(self):
+        """Reload the last queue, paused at the same spot."""
+        try:
+            with open(paths.state("queue.json")) as f:
+                st = json.load(f)
+        except (OSError, ValueError):
+            return
+        items, pos = st.get("items") or [], st.get("pos", -1)
+        if not items:
+            return
+        self.restoring = True
+        try:
+            await self.c.command("set_property", "pause", True)
+            cmds = mpv.enqueue_cmds(items, "replace")
+            await self.c.run([c for c in cmds if not isinstance(c, dict)])     # metadata first
+            loads = [c for c in cmds if isinstance(c, dict)]
+            for i, c in enumerate(loads):
+                c["flags"] = "append"
+                if i == pos and st.get("time"):
+                    c["options"] = dict(c["options"], start=str(max(0, int(st["time"]) - 2)))
+                await self.c.command(c)
+            if 0 <= pos < len(items):
+                self.radio_done.add(items[pos]["id"])       # don't top up the radio just because we restored
+                await self.c.command("playlist-play-index", pos)
+        finally:
+            self.restoring = False
+
+    async def track_started(self, vid):
+        meta = await self.meta(vid)
+        if not meta.get("title"):                          # queued by URL only (e.g. `hum play <link>`): look it up
+            try:
+                it = await asyncio.to_thread(yt.info, vid)
+                meta = mpv._meta_of(it)
+                await self.c.command("set_property", f"{mpv.META}/{vid}", meta)
+                self.spawn(self.notify())
+            except Exception:
+                pass
+        with open(paths.state("history.jsonl"), "a") as f:
+            f.write(json.dumps(dict(id=vid, t=int(time.time()), **meta), ensure_ascii=False) + "\n")
+        if self.cfg["sponsorblock"] and vid not in self.skips:
+            self.skips[vid] = await asyncio.to_thread(yt.sponsor_segments, vid)
+
+    async def meta(self, vid):
+        m = await self.c.get(f"{mpv.META}/{vid}")
+        return m if isinstance(m, dict) else {}
+
+    async def check_autoplay(self):
+        pos, count = await self.c.get("playlist-pos", -1), await self.c.get("playlist-count", 0)
+        if pos is None or pos < 0 or pos != count - 1 or not await self.c.get("user-data/hum/autoplay", False):
+            return
+        path = await self.c.get("path")
+        vid = yt.vid_of(path or "")
+        if not vid or vid in self.radio_done:
+            return
+        self.radio_done.add(vid)
+        try:
+            items = await asyncio.to_thread(yt.radio, vid)
+        except Exception as e:
+            print("hum daemon: radio failed:", e, flush=True)
+            return
+        pl = await self.c.get("playlist", [])
+        have = {yt.vid_of(e.get("filename", "")) for e in pl}
+        recent = {json.loads(l).get("id") for l in _tail(paths.state("history.jsonl"), 60)}
+        fresh = [i for i in items if i["id"] not in have and i["id"] not in recent][: self.cfg["radio_batch"]]
+        if fresh:
+            await mpv.aenqueue(self.c, fresh, "append")
+            await self.c.command("show-text", f"radio: +{len(fresh)}")
+
+    # -------------------------------------------------------------- android
+    def set_wakelock(self, on):
+        if not self.cfg["wake_lock"] or on == self.wakelock or not shutil.which("termux-wake-lock"):
+            return
+        self.wakelock = on
+        subprocess.Popen(["termux-wake-lock" if on else "termux-wake-unlock"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    async def notify(self):
+        if not self.has_api or not self.cfg["notification"]:
+            return
+        await asyncio.sleep(0.3)                           # coalesce bursts (path + pause + meta)
+        if not self.vid:
+            line = None
+        else:
+            m = await self.meta(self.vid)
+            line = (self.vid, m.get("title") or await self.c.get("media-title", ""), m.get("sub", ""), self.paused, m.get("thumb"))
+        if line == self.notify_line:
+            return
+        self.notify_line = line
+        if line is None:
+            await asyncio.to_thread(subprocess.run, ["termux-notification-remove", "hum"], timeout=10)
+            return
+        vid, title, sub, paused, thumb = line
+        hum = shutil.which("hum") or "hum"
+        args = ["termux-notification", "--id", "hum", "--type", "media", "--ongoing", "--alert-once", "--priority", "low",
+                "--title", title or vid, "--content", (("⏸ " if paused else "") + (sub or "")).strip() or "hum",
+                "--media-previous", f"{hum} prev", "--media-pause", f"{hum} pause",
+                "--media-play", f"{hum} play", "--media-next", f"{hum} next",
+                "--action", f"{hum} toggle"]
+        img = await asyncio.to_thread(art.fetch, vid, thumb)
+        if img:
+            args += ["--image-path", img]
+        await asyncio.to_thread(subprocess.run, args, timeout=15, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _report(t):
+    if not t.cancelled() and t.exception():
+        import traceback
+        traceback.print_exception(t.exception(), file=sys.stdout)
+        sys.stdout.flush()
+
+
+def _tail(path, n):
+    try:
+        with open(path) as f:
+            return f.readlines()[-n:]
+    except FileNotFoundError:
+        return []
+
+
+def main():
+    asyncio.run(Daemon().run())
