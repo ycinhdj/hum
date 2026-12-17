@@ -119,6 +119,8 @@ async def shoot(outdir, size, plans):
         await pilot.pause(3)
         for name, keys, wait in plans:
             for k in keys:
+                if k.startswith("seek:") and os.environ.get("SEEK", "1") == "0":   # SEEK=0: leave playback alone
+                    continue
                 if k.startswith("seek:"):
                     await app.c.command("seek", float(k[5:]), "absolute")
                     await pilot.pause(1.5)
@@ -139,7 +141,7 @@ if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else "docs"
     os.makedirs(out, exist_ok=True)
     plans = [                                      # no playback keys: the shoot must not change what plays
-        ("search", ["slash", "type:massive attack", "enter"], 8),
+        ("search", ["slash", "type:" + os.environ.get("QUERY", "massive attack"), "enter"], 8),
         ("player", ["escape", "3", "seek:118"], 4),
         ("lyrics", ["4", "seek:122"], 2),
         ("queue", ["2"], 2),

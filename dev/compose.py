@@ -8,7 +8,7 @@ from hum import art
 
 src, out = sys.argv[1], sys.argv[2]
 os.makedirs(out, exist_ok=True)
-raws = [Image.open(f"{src}/{n}-raw.png") for n in ("lyrics", "player", "search")]
+raws = [Image.open(f"{src}/{n}-raw.png") for n in os.environ.get("HERO", "lyrics,player,search").split(",")]
 s = 0.62
 raws = [r.resize((int(r.width * s), int(r.height * s)), Image.LANCZOS) for r in raws]
 gap, pad = 56, 90

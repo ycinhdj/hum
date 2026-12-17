@@ -2,7 +2,7 @@
 
 <p align="center"><a href="https://github.com/ycinhdj/hum/actions/workflows/ci.yml"><img src="https://github.com/ycinhdj/hum/actions/workflows/ci.yml/badge.svg" alt="ci"></a> <a href="https://github.com/ycinhdj/hum/releases/latest"><img src="https://img.shields.io/github/v/release/ycinhdj/hum?color=a855f7" alt="release"></a></p>
 
-<p align="center"><img src="docs/hero.png" alt="hum: synced lyrics, the player and search, playing Massive Attack's Teardrop" width="100%"></p>
+<p align="center"><img src="docs/hero.png" alt="hum: the queue, the player and search, playing The xx's Intro" width="100%"></p>
 
 # hum
 
@@ -27,8 +27,9 @@ YouTube music in your terminal. Made on Termux, and it runs on any Linux box wit
   The queue and position survive restarts, and even a phone reboot.
 - **Android**: with the small companion app (`android/`, built on the phone by `android/build.sh`), hum is a real
   Android media session. You get the system media card with cover and seek bar, plus lock-screen, Bluetooth headset and
-  watch controls. Without the app, hum falls back to a Termux:API notification with buttons. It also holds a wake lock
-  while playing.
+  watch controls, and a **home-screen widget** that shows the queue. Without the app, hum falls back to a Termux:API
+  notification with buttons. It also holds a wake lock while playing, and reopens the audio output when Bluetooth or
+  headphones come and go.
 
 ## Install
 
@@ -82,11 +83,20 @@ The mouse works too: click tabs, rows and the seek bar.
 
 ## Android companion app
 
-<p align="center"><img src="docs/android-card.png" alt="hum as the Android media card" width="560"></p>
+<p align="center"><img src="docs/widget.png" alt="the hum widget: Intro by The xx, the controls and what comes next" width="360">&nbsp;&nbsp;<img src="docs/android-card.png" alt="hum as the Android media card" width="460"></p>
 
-Termux can't register a media session, so `android/` holds a tiny app (one service, plain Java, no Gradle) that can.
+**The widget** changes with its size. At 1×1 it shows the cover with a play button. At 2×2 the cover fills it, with the
+title. At 4×1 it is one row with the controls. At 4×2 it is a player card. Taller, it adds the **Up next** list with
+thumbnails: tap a song to play it. Everything is tinted with the cover's colour. The buttons are ∞ (radio autoplay),
+previous, play, next and ⟲ (repeat), as in the terminal, and a title or artist too long for the space scrolls.
+Long-press it, then **Settings**, to pick the background (the blurred cover, dark, or the cover's colour), its
+opacity, and whether to use the cover's colour at all. When hum isn't running, it keeps the last song; a tap on it
+opens Termux.
+
+Termux can't register a media session, so `android/` holds a tiny app (plain Java, no Gradle) that can.
 The daemon serves line-JSON state on `127.0.0.1:47811` and launches the app with `am start`. The app mirrors that
-state into a `MediaSession` and sends button presses back. Releases ship it signed, and the installer installs it.
+state into a `MediaSession` and the widget, and sends button presses back. Covers come from hum's own cache over
+localhost, so each one is downloaded once. Releases ship it signed, and the installer installs it.
 To build it yourself (on the phone: `pkg install openjdk-21 aapt2 d8 apksigner`, plus an `android.jar`):
 `bash android/build.sh`.
 
