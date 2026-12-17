@@ -103,6 +103,7 @@ class Daemon:
         self.has_api = bool(shutil.which("termux-notification"))
         self.saved_t = 0.0
         self.woke_at = 0.0
+        self.volume = None
         self.paused_at = time.monotonic()
         self.companions = set()                            # connected Android companion apps (stream writers)
         self.duration = None
@@ -184,8 +185,10 @@ class Daemon:
 
     def on_volume(self, _, v):
         if v is not None:
+            self.volume = v
             with open(paths.state("volume"), "w") as f:
                 f.write(str(int(v)))
+            self.spawn(self.broadcast())                   # the companion's volume slider follows
 
     def on_idle(self, _, idle):
         if idle:
@@ -326,7 +329,8 @@ class Daemon:
         pos = await self.c.get("time-pos", 0) if vid else 0
         return dict(vid=vid or "", title=m.get("title") or (await self.c.get("media-title", "") if vid else ""),
                     artist=m.get("sub", ""), album=m.get("album") or "", duration=self.duration or m.get("duration") or 0,
-                    position=pos or 0, playing=bool(vid) and not self.paused, art=(await asyncio.to_thread(art.best_url, vid, m.get("thumb")) if vid else ""))
+                    position=pos or 0, playing=bool(vid) and not self.paused,
+                    volume=round(self.volume if self.volume is not None else await self.c.get("volume", 0) or 0), art=(await asyncio.to_thread(art.best_url, vid, m.get("thumb")) if vid else ""))
 
     async def broadcast(self):
         if not self.companions:
@@ -386,6 +390,8 @@ class Daemon:
                 await self.c.command("seek", 0, "absolute")
             else:
                 await self.c.command("playlist-prev", "force")
+        elif cmd == "volume" and isinstance(msg.get("value"), (int, float)):   # the phone's volume keys
+            await self.c.command("set_property", "volume", max(0, min(100, msg["value"])))
         elif cmd == "seek" and isinstance(msg.get("t"), (int, float)):
             await self.c.command("seek", msg["t"], "absolute")
 

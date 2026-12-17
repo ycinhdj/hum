@@ -16,6 +16,7 @@ import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.media.MediaMetadata;
+import android.media.VolumeProvider;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.Handler;
@@ -48,6 +49,19 @@ public class HumService extends Service {
 
     final Handler main = new Handler(Looper.getMainLooper());
     MediaSession session;
+
+    /** The phone's volume keys (and the card's volume slider) drive hum's own volume, in 5% steps. */
+    static final int STEPS = 20;
+    final VolumeProvider volume = new VolumeProvider(VolumeProvider.VOLUME_CONTROL_ABSOLUTE, STEPS, 0) {
+        @Override public void onSetVolumeTo(int v) { setVol(v); }
+        @Override public void onAdjustVolume(int direction) { setVol(getCurrentVolume() + direction); }
+    };
+
+    void setVol(int v) {
+        v = Math.max(0, Math.min(STEPS, v));
+        volume.setCurrentVolume(v);
+        send("{\"cmd\":\"volume\",\"value\":" + v * (100 / STEPS) + "}");
+    }
     NotificationManager nm;
     volatile OutputStream out;
     volatile boolean running = true;
@@ -102,6 +116,7 @@ public class HumService extends Service {
         if (open != null) {
             session.setSessionActivity(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE));
         }
+        session.setPlaybackToRemote(volume);
         session.setActive(true);
         startForeground(NOTE, build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
 
@@ -167,6 +182,7 @@ public class HumService extends Service {
         album = j.optString("album", "");
         duration = (long) (j.optDouble("duration", 0) * 1000);
         playing = j.optBoolean("playing", false);
+        if (j.has("volume")) volume.setCurrentVolume(Math.max(0, Math.min(STEPS, (int) Math.round(j.optDouble("volume") / (100.0 / STEPS)))));
         long pos = (long) (j.optDouble("position", 0) * 1000);
         String url = j.optString("art", "");
         if (!newVid.equals(vid) || !url.equals(artUrl)) {
