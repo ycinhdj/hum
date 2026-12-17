@@ -357,7 +357,8 @@ public class Widget extends AppWidgetProvider {
             row.setViewVisibility(R.id.row_artist, by.isEmpty() ? View.GONE : View.VISIBLE);
             String at = time(ch.optDouble("start", 0));
             row.setTextViewText(R.id.row_time, at.isEmpty() ? "0:00" : at);
-            row.setInt(R.id.row_loop, "setColorFilter", now && looping ? lit : 0x40FFFFFF);
+            row.setInt(R.id.row_loop, "setColorFilter", now && looping ? lit : 0xFFFFFFFF);
+            row.setInt(R.id.row_loop, "setImageAlpha", now && looping ? 255 : 80);   // faint until it loops
             row.setOnClickFillInIntent(R.id.row, new Intent().putExtra("kind", "chapter").putExtra("i", k));
             row.setOnClickFillInIntent(R.id.row_loop, new Intent().putExtra("kind", "loop-chapter").putExtra("i", k));
             items.addItem(1000 + k, row);
