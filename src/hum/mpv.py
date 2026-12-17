@@ -151,6 +151,8 @@ class AsyncClient:
                 elif "event" in msg:
                     for cb in list(self.event_cbs):
                         cb(msg)
+        except OSError:
+            pass                                           # mpv quit: the socket dropped
         finally:
             for f in self.pending.values():
                 if not f.done():
