@@ -310,13 +310,17 @@ public class Widget extends AppWidgetProvider {
             v.setViewVisibility(R.id.dl, has ? View.VISIBLE : View.GONE);   // ⤓ the song (a chapter: its row's ⤓)
             v.setOnClickPendingIntent(R.id.dl, cmd(c, "download"));
             if (showCh) v.setTextViewText(R.id.label, s.optInt("chapter", -1) >= 0 ? (s.optInt("chapter") + 1) + " / " + chs.length() : chs.length() + "");
-            String dl = s.optString("dl_label", "");          // a download under way: "⤓ 42%" in place of the counter
-            if (!dl.isEmpty()) {
-                v.setTextViewText(R.id.label, dl.replace("⤓ ", ""));
-                v.setTextColor(R.id.label, lighten(accent));
+            // a download under way: a thin line under what is being saved (this song up here, a chapter in its row)
+            JSONObject d = s.optJSONObject("download");
+            boolean here = d != null && d.optString("vid").equals(s.optString("vid"))
+                    && (d.optInt("i", -1) < 0 || !showCh);    // a chapter's line is in its row when the list shows
+            v.setViewVisibility(R.id.dl_prog, here ? View.VISIBLE : View.GONE);
+            if (here) {
+                v.setProgressBar(R.id.dl_prog, 100, d.optInt("pct"), false);
+                if (Build.VERSION.SDK_INT >= 31) v.setColorStateList(R.id.dl_prog, "setProgressTintList", ColorStateList.valueOf(lighten(accent)));
             }
-            v.setInt(R.id.dl, "setColorFilter", dl.isEmpty() ? 0xFFFFFFFF : lighten(accent));
-            v.setInt(R.id.dl, "setImageAlpha", dl.isEmpty() ? 150 : 255);
+            v.setInt(R.id.dl, "setColorFilter", d == null ? 0xFFFFFFFF : lighten(accent));
+            v.setInt(R.id.dl, "setImageAlpha", d == null ? 150 : 255);
             if (hasCh) v.setViewVisibility(R.id.upnext, View.VISIBLE);
         }
         return v;
@@ -355,6 +359,7 @@ public class Widget extends AppWidgetProvider {
         int cur = s.optInt("chapter", -1);
         boolean looping = loopMode(s).equals("chapter");
         int lit = lighten(accent);
+        JSONObject dl = s.optJSONObject("download");       // the chapter being saved, if any: a line under its name
         RemoteViews.RemoteCollectionItems.Builder items = new RemoteViews.RemoteCollectionItems.Builder().setHasStableIds(true);
         int from = Math.max(0, Math.min(cur - 2, chs.length() - CHAPTERS_MAX)), n = 0;
         for (int k = from; k < chs.length() && n < CHAPTERS_MAX; k++, n++) {
@@ -382,7 +387,14 @@ public class Widget extends AppWidgetProvider {
             row.setOnClickFillInIntent(R.id.row, new Intent().putExtra("kind", "chapter").putExtra("i", k));
             row.setOnClickFillInIntent(R.id.row_loop, new Intent().putExtra("kind", "loop-chapter").putExtra("i", k));
             row.setOnClickFillInIntent(R.id.row_dl, new Intent().putExtra("kind", "download-chapter").putExtra("i", k));
-            row.setInt(R.id.row_dl, "setImageAlpha", 80);
+            boolean saving = dl != null && dl.optInt("i", -1) == k && dl.optString("vid").equals(s.optString("vid"));
+            row.setInt(R.id.row_dl, "setImageAlpha", saving ? 255 : 80);
+            row.setInt(R.id.row_dl, "setColorFilter", saving ? lit : 0xFFFFFFFF);
+            row.setViewVisibility(R.id.row_prog, saving ? View.VISIBLE : View.GONE);
+            if (saving) {
+                row.setProgressBar(R.id.row_prog, 100, dl.optInt("pct"), false);
+                if (Build.VERSION.SDK_INT >= 31) row.setColorStateList(R.id.row_prog, "setProgressTintList", ColorStateList.valueOf(lit));
+            }
             items.addItem(1000 + k, row);
         }
         v.setRemoteAdapter(R.id.queue, items.setViewTypeCount(2).build());

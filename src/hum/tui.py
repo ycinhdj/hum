@@ -382,7 +382,7 @@ class HumApp(App):
         if name in ("chapter-list",):
             self.dirty.add("now")
             self.refresh_bindings()
-        if name in ("chapter-list", "chapter", "ab-loop-a", "loop-file", "duration"):
+        if name in ("chapter-list", "chapter", "ab-loop-a", "loop-file", "duration", "user-data/hum/download"):
             self.dirty.add("chapters")
         self.dirty.add("bar")
 
@@ -841,15 +841,19 @@ class HumApp(App):
         acc = rgb(self.accent)
         w = len(str(len(chs)))
         tw = max((len(fmt(c["start"])) for c in chs), default=4)
+        d = self.st.get("download")
+        saving = d.get("i", -1) if isinstance(d, dict) and d.get("vid") == self.st.get("vid") else -1
         opts = []
         for i, c in enumerate(chs):
             now = i == cur
             lit = now and looping
             opts.append(Option(Text.assemble(
-                (" ⟲ ", "bold " + acc if lit else "grey50"), (" ⤓  ", "grey50"),
+                (" ⟲ ", "bold " + acc if lit else "grey50"), (" ⤓  ", "bold " + acc if i == saving else "grey50"),
                 ("▶ " if now else "  ", "bold " + acc),
                 (f"{i + 1:>{w}}  ", "grey85" if now else "grey58"), (f"{fmt(c['start']):>{tw}}  ", "grey85" if now else "grey58"),
-                (c["title"], "bold " + acc if now else ""), (f"  {fmt(c['end'] - c['start'])}", "grey85" if now else "grey50"))))
+                (c["title"], "bold " + acc if now else ""), (f"  {fmt(c['end'] - c['start'])}", "grey85" if now else "grey50"),
+                (f"  ⤓ {d.get('pct', 0)}%" if i == saving and d.get("stage") == "fetching" else "  ⤓ saving" if i == saving else "",
+                 "bold " + acc))))
         keep = ol.highlighted
         ol.clear_options()
         ol.add_options(opts)

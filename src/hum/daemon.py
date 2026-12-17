@@ -549,7 +549,8 @@ class Daemon:
             if stage == "fetching" and pct - last[1] < 4 and now - last[0] < 3:
                 return
             last[:] = [now, pct]
-            loop.call_soon_threadsafe(self.set_dl, dict(name=name, stage=stage, pct=int(pct), queued=len(self.dl_busy) - 1))
+            loop.call_soon_threadsafe(self.set_dl, dict(name=name, vid=vid, i=chapter["i"] if chapter else -1, stage=stage,
+                                                        pct=int(pct), queued=len(self.dl_busy) - 1))
         try:
             async with self.dl_lock:
                 path = await asyncio.to_thread(download.save, vid, m, chapter, self.cfg, progress)
