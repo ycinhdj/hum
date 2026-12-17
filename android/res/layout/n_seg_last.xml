@@ -1,4 +1,4 @@
 <!-- one chapter in the Chapters notification's bar: a tall tap target around a thin bar; the last one takes the rest -->
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/seg" android:layout_width="0dp" android:layout_weight="1" android:layout_height="28dp" android:paddingStart="1dp" android:paddingEnd="1dp">
-    <ImageView android:id="@+id/seg_bar" android:layout_width="match_parent" android:layout_height="6dp" android:layout_gravity="center_vertical" android:src="@drawable/n_seg" android:scaleType="fitXY" />
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/seg" android:layout_width="0dp" android:layout_weight="1" android:layout_height="28dp" android:paddingEnd="1.5dp">
+    <ImageView android:id="@+id/seg_bar" android:layout_width="match_parent" android:layout_height="4dp" android:layout_gravity="center_vertical" android:src="@drawable/n_seg" android:scaleType="fitXY" />
 </FrameLayout>

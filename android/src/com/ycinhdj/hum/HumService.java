@@ -304,14 +304,16 @@ public class HumService extends Service {
                     double w = (c.optDouble("end", 0) - c.optDouble("start", 0)) / dur * barPx;
                     seg.setViewLayoutWidth(R.id.seg, (float) Math.max(3 * dm.density, w), android.util.TypedValue.COMPLEX_UNIT_PX);
                 }
-                int col = k < cur ? (accent & 0xFFFFFF) | 0x99000000 : k == cur ? accent : 0x50888888;
+                int col = k < cur ? (accent & 0xFFFFFF) | 0x80000000 : k == cur ? accent : 0x50888888;
                 seg.setInt(R.id.seg_bar, "setColorFilter", col);
+                if (k == cur && Build.VERSION.SDK_INT >= 31)  // the chapter playing stands taller
+                    seg.setViewLayoutHeight(R.id.seg_bar, 10, android.util.TypedValue.COMPLEX_UNIT_DIP);
                 seg.setOnClickPendingIntent(R.id.seg, PendingIntent.getService(this, 100 + k,
                         new Intent(this, HumService.class).setAction("chapter").putExtra("i", k), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
                 v.addView(R.id.ch_bar, seg);
             }
         }
-        big.setTextViewText(R.id.ch_sub, by.isEmpty() ? title : by);
+        big.setTextViewText(R.id.ch_sub, by.isEmpty() ? j.optString("title") : by);   // the artist, else the video
         big.setOnClickPendingIntent(R.id.ch_prev, action("chapter-prev"));
         big.setOnClickPendingIntent(R.id.ch_next, action("chapter-next"));
         big.setOnClickPendingIntent(R.id.ch_loop, action("chapter-loop"));
