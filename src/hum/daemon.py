@@ -13,6 +13,7 @@ import asyncio
 import fcntl
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -47,7 +48,8 @@ def saved_volume(default):
         return default
 
 
-COMPANION = "user-data/hum/companion"                     # true while the Android companion app is connected
+COMPANION = "user-data/hum/companion"
+NOTE_ID = os.environ.get("HUM_NOTIFICATION_ID", "hum")    # the Termux:API notification (another id for tests)                     # true while the Android companion app is connected
 
 
 def wake_companion():
@@ -153,7 +155,7 @@ class Daemon:
 
     def cleanup(self):
         if self.has_api:
-            subprocess.run(["termux-notification-remove", "hum"], timeout=10)
+            subprocess.run(["termux-notification-remove", NOTE_ID], timeout=10)
         self.set_wakelock(False)
         try:
             os.unlink(paths.socket())
@@ -472,7 +474,7 @@ class Daemon:
             return
         await asyncio.sleep(0.3)                           # coalesce bursts (path + pause + meta)
         if self.companions:                                # the companion app shows the real media card
-            await asyncio.to_thread(subprocess.run, ["termux-notification-remove", "hum"], timeout=10)
+            await asyncio.to_thread(subprocess.run, ["termux-notification-remove", NOTE_ID], timeout=10)
             self.notify_line = "companion"
             return
         if not self.vid:
@@ -484,16 +486,21 @@ class Daemon:
             return
         self.notify_line = line
         if line is None:
-            await asyncio.to_thread(subprocess.run, ["termux-notification-remove", "hum"], timeout=10)
+            await asyncio.to_thread(subprocess.run, ["termux-notification-remove", NOTE_ID], timeout=10)
             return
         vid, title, sub, paused, thumb = line
-        hum = shutil.which("hum") or "hum"
-        args = ["termux-notification", "--id", "hum", "--type", "media", "--ongoing", "--alert-once", "--priority", "low",
-                "--title", title or vid, "--content", (("⏸ " if paused else "") + (sub or "")).strip() or "hum",
-                "--media-previous", f"{hum} prev",
-                *(["--media-play", f"{hum} play"] if paused else ["--media-pause", f"{hum} pause"]),   # one toggle, not both
-                "--media-next", f"{hum} next",
-                "--action", f"{hum} toggle"]
+        # Termux:API can't make a real media card (no media session: that is the companion's job). With a cover it
+        # draws a big picture, which hides media buttons, so the controls are plain buttons under the picture.
+        # Each runs `hum` against this daemon's own socket.
+        hum = f"HUM_SOCKET={shlex.quote(paths.socket())} {shlex.quote(shutil.which('hum') or 'hum')}"
+        m = await self.meta(vid)
+        line2 = " · ".join(x for x in (sub, m.get("album")) if x) or "hum"
+        args = ["termux-notification", "--id", NOTE_ID, "--ongoing", "--alert-once", "--priority", "low",
+                "--icon", "music_note", "--title", title or vid, "--content", ("Paused · " if paused else "") + line2,
+                "--button1", "⏮\ufe0e  Prev", "--button1-action", f"{hum} prev",
+                "--button2", "▶\ufe0e  Play" if paused else "⏸\ufe0e  Pause", "--button2-action", f"{hum} {'play' if paused else 'pause'}",
+                "--button3", "Next  ⏭\ufe0e", "--button3-action", f"{hum} next",
+                "--action", "am start -n com.termux/.app.TermuxActivity >/dev/null 2>&1"]
         img = await asyncio.to_thread(art.fetch, vid, thumb)
         if img:
             args += ["--image-path", img]
