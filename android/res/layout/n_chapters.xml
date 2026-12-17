@@ -1,0 +1,5 @@
+<!-- the Chapters notification (collapsed): the chapter playing, and the bar of chapters to tap -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+    <TextView android:id="@+id/ch_name" android:layout_width="match_parent" android:layout_height="wrap_content" android:textAppearance="@android:style/TextAppearance.Material.Notification.Title" android:singleLine="true" android:ellipsize="end" />
+    <LinearLayout android:id="@+id/ch_bar" android:layout_width="match_parent" android:layout_height="28dp" android:orientation="horizontal" />
+</LinearLayout>

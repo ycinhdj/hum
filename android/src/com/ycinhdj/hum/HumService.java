@@ -17,6 +17,8 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
+import android.os.Build;
+import android.widget.RemoteViews;
 import android.media.session.PlaybackState;
 import android.os.Handler;
 import android.os.IBinder;
@@ -49,7 +51,10 @@ import java.nio.charset.StandardCharsets;
 public class HumService extends Service {
     static final int PORT = 47811;
     static final String CHANNEL = "playback";
-    static final int NOTE = 1;
+    static final int NOTE = 1, CHAPTERS_NOTE = 2;
+    static final String CHAPTERS_CHANNEL = "chapters";
+    String chapterSig = "";
+    int chapterNow = -1, chapterCount = 0;
 
     final Handler main = new Handler(Looper.getMainLooper());
     MediaSession session;
@@ -97,6 +102,10 @@ public class HumService extends Service {
         NotificationChannel ch = new NotificationChannel(CHANNEL, "Playback", NotificationManager.IMPORTANCE_LOW);
         ch.setShowBadge(false);
         nm.createNotificationChannel(ch);
+        NotificationChannel cc = new NotificationChannel(CHAPTERS_CHANNEL, "Chapters", NotificationManager.IMPORTANCE_LOW);
+        cc.setDescription("The chapters of the video playing, to tap, under the media card");
+        cc.setShowBadge(false);
+        nm.createNotificationChannel(cc);
 
         session = new MediaSession(this, "hum");
         session.setCallback(new MediaSession.Callback() {
@@ -137,6 +146,13 @@ public class HumService extends Service {
             String kind = intent.getStringExtra("kind");
             if (kind == null || !(kind.equals("chapter") || kind.equals("loop-chapter"))) kind = "play-index";
             send("{\"cmd\":\"" + kind + "\",\"i\":" + intent.getIntExtra("i", -1) + "}");
+        } else if ("chapter".equals(a) && intent.getIntExtra("i", -1) >= 0) {                 // the Chapters notification
+            send("{\"cmd\":\"chapter\",\"i\":" + intent.getIntExtra("i", -1) + "}");
+        } else if ("chapter-prev".equals(a) || "chapter-next".equals(a)) {
+            int i = chapterNow + ("chapter-next".equals(a) ? 1 : -1);
+            if (i >= 0 && i < chapterCount) send("{\"cmd\":\"chapter\",\"i\":" + i + "}");
+        } else if ("chapter-loop".equals(a) && chapterNow >= 0) {
+            send("{\"cmd\":\"loop-chapter\",\"i\":" + chapterNow + "}");
         } else if ("list-queue".equals(a) || "list-chapters".equals(a)) {                          // the widget's list tabs
             Prefs.setList(this, a.substring(5));
             Widget.updateAll(this);
@@ -226,6 +242,80 @@ public class HumService extends Service {
                         pos, playing ? 1f : 0f, SystemClock.elapsedRealtime())
                 .build());
         nm.notify(NOTE, build());
+        chapters(j);
+    }
+
+    /** Under the media card (which can't show them): the video's chapters as a bar of segments as wide as
+     *  each chapter, played ones in the cover's colour; tap one to play it. Only while a video with chapters plays. */
+    void chapters(JSONObject j) {
+        JSONArray chs = j.optJSONArray("chapters");
+        int cur = j.optInt("chapter", -1);
+        String lm = Widget.loopMode(j);
+        boolean show = chs != null && chs.length() > 1 && !j.optString("vid", "").isEmpty();
+        chapterNow = show ? cur : -1;
+        chapterCount = show ? chs.length() : 0;
+        String sig = show ? j.optString("vid") + cur + lm + j.optBoolean("playing") + j.optString("accent") : "";
+        if (sig.equals(chapterSig)) return;
+        chapterSig = sig;
+        if (!show) {
+            nm.cancel(CHAPTERS_NOTE);
+            return;
+        }
+        int accent = Widget.lighten(Widget.accent(j));
+        double dur = j.optDouble("duration", 0);
+        if (dur <= 0) dur = chs.optJSONObject(chs.length() - 1).optDouble("end", 1);
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        float barPx = dm.widthPixels - 88 * dm.density;    // the notification's content width, a little under
+        RemoteViews small = new RemoteViews(getPackageName(), R.layout.n_chapters);
+        RemoteViews big = new RemoteViews(getPackageName(), R.layout.n_chapters_big);
+        String name = cur >= 0 && cur < chs.length() ? chs.optJSONObject(cur).optString("title") : "";
+        String song = name, by = "";
+        int dash = name.indexOf(" - ");
+        if (dash > 0 && dash < name.length() - 3) {
+            song = name.substring(0, dash).trim();
+            by = name.substring(dash + 3).trim();
+        }
+        String head = cur >= 0 ? (cur + 1) + "/" + chs.length() + "  " + song : chs.length() + " chapters";
+        for (RemoteViews v : new RemoteViews[]{small, big}) {
+            v.setTextViewText(R.id.ch_name, (lm.equals("chapter") ? "⟲ " : "") + head);
+            int n = Math.min(chs.length(), 60);            // past 60 they would be too thin to tap anyway
+            for (int k = 0; k < n; k++) {
+                JSONObject c = chs.optJSONObject(k);
+                boolean last = k == n - 1;
+                RemoteViews seg = new RemoteViews(getPackageName(), last ? R.layout.n_seg_last : R.layout.n_seg);
+                if (!last && Build.VERSION.SDK_INT >= 31) {
+                    double w = (c.optDouble("end", 0) - c.optDouble("start", 0)) / dur * barPx;
+                    seg.setViewLayoutWidth(R.id.seg, (float) Math.max(3 * dm.density, w), android.util.TypedValue.COMPLEX_UNIT_PX);
+                }
+                int col = k < cur ? (accent & 0xFFFFFF) | 0x99000000 : k == cur ? accent : 0x50888888;
+                seg.setInt(R.id.seg_bar, "setColorFilter", col);
+                seg.setOnClickPendingIntent(R.id.seg, PendingIntent.getService(this, 100 + k,
+                        new Intent(this, HumService.class).setAction("chapter").putExtra("i", k), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+                v.addView(R.id.ch_bar, seg);
+            }
+        }
+        big.setTextViewText(R.id.ch_sub, by.isEmpty() ? title : by);
+        big.setOnClickPendingIntent(R.id.ch_prev, action("chapter-prev"));
+        big.setOnClickPendingIntent(R.id.ch_next, action("chapter-next"));
+        big.setOnClickPendingIntent(R.id.ch_loop, action("chapter-loop"));
+        big.setInt(R.id.ch_prev, "setColorFilter", 0xFF9A9A9A);
+        big.setInt(R.id.ch_next, "setColorFilter", 0xFF9A9A9A);
+        big.setInt(R.id.ch_loop, "setColorFilter", lm.equals("chapter") ? accent : 0xFF9A9A9A);
+        Notification n = new Notification.Builder(this, CHAPTERS_CHANNEL)
+                .setSmallIcon(R.drawable.ic_hum)
+                .setContentTitle(head)
+                .setStyle(new Notification.DecoratedCustomViewStyle())
+                .setCustomContentView(small)
+                .setCustomBigContentView(big)
+                .setOngoing(j.optBoolean("playing"))
+                .setOnlyAlertOnce(true)
+                .setShowWhen(false)
+                .setColor(accent)
+                .setGroup("hum-chapters")
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setContentIntent(session.getController().getSessionActivity())
+                .build();
+        nm.notify(CHAPTERS_NOTE, n);
     }
 
     void publishMeta() {
@@ -351,6 +441,7 @@ public class HumService extends Service {
         Widget.updateAll(this);
         audio.unregisterAudioDeviceCallback(deviceCallback);
         unregisterReceiver(noisy);
+        nm.cancel(CHAPTERS_NOTE);
         session.setActive(false);
         session.release();
         super.onDestroy();
