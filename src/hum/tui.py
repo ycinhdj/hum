@@ -427,6 +427,13 @@ class HumApp(App):
         target = dict(browse="#results", queue="#queue-list", history="#history-list", chapters="#chapter-list").get(key)
         if key == "history":
             self.fill_history()
+        if key == "chapters":
+            self.fill_chapters()
+            ol = self.query_one("#chapter-list", ChapterList)
+            cur = self.st.get("chapter")
+            if isinstance(cur, int) and 0 <= cur < ol.option_count:
+                ol.highlighted = cur
+                self.call_after_refresh(lambda: ol.scroll_to(y=max(0, cur - ol.size.height // 2), animate=False))
         self.query_one(Bar).display = key not in ("now", "lyrics")
         if target:
             self.query_one(target).focus()
@@ -783,14 +790,15 @@ class HumApp(App):
         looping = chapters.mode(self.st.get("loop-file"), self.st.get("ab-loop-a")) == "chapter"
         acc = rgb(self.accent)
         w = len(str(len(chs)))
+        tw = max((len(fmt(c["start"])) for c in chs), default=4)
         opts = []
         for i, c in enumerate(chs):
             now = i == cur
             lit = now and looping
             opts.append(Option(Text.assemble(
-                (" ⟲  ", "bold " + acc if lit else "grey35"),
+                (" ⟲  ", "bold " + acc if lit else "grey50"),
                 ("▶ " if now else "  ", "bold " + acc),
-                (f"{i + 1:>{w}}  ", "grey50"), (f"{fmt(c['start'])}  ", "grey50"),
+                (f"{i + 1:>{w}}  ", "grey50"), (f"{fmt(c['start']):>{tw}}  ", "grey50"),
                 (c["title"], "bold " + acc if now else ""), (f"  {fmt(c['end'] - c['start'])}", "grey42"))))
         keep = ol.highlighted
         ol.clear_options()
@@ -799,7 +807,7 @@ class HumApp(App):
             ol.highlighted = keep if keep is not None and keep < len(chs) and self.focused is ol else max(cur, 0)
         title = (self.meta.get(self.st.get("vid")) or {}).get("title") or self.st.get("media-title") or ""
         if chs:
-            head = f"{len(chs)} chapters · {'looping ' + str(cur + 1) + ' · ' if looping and cur >= 0 else ''}enter play · l or ⟲ loop · L loop mode"
+            head = f"{len(chs)} chapters{' · looping ' + str(cur + 1) if looping and cur >= 0 else ''} · enter play · l loop"
         else:
             head = "this track has no chapters" + (f" · {title}" if title else "")
         self.query_one("#chapters-head", Static).update(Text(head, "grey50"))
