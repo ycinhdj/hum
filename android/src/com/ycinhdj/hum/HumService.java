@@ -19,6 +19,7 @@ import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.os.Build;
 import android.widget.RemoteViews;
+import android.view.View;
 import android.media.session.PlaybackState;
 import android.os.Handler;
 import android.os.IBinder;
@@ -319,6 +320,13 @@ public class HumService extends Service {
                 v.addView(R.id.ch_bar, seg);
             }
         }
+        if (art != null) {                                 // the cover, rounded, beside the chapter's name
+            Bitmap cov = Widget.rounded(Bitmap.createScaledBitmap(art, 144, 144, true), 20);
+            for (RemoteViews v : new RemoteViews[]{small, big}) {
+                v.setImageViewBitmap(R.id.ch_cover, cov);
+                v.setViewVisibility(R.id.ch_cover, View.VISIBLE);
+            }
+        }
         big.setTextViewText(R.id.ch_sub, by.isEmpty() ? j.optString("title") : by);   // the artist, else the video
         big.setOnClickPendingIntent(R.id.ch_prev, action("chapter-prev"));
         big.setOnClickPendingIntent(R.id.ch_next, action("chapter-next"));
@@ -396,6 +404,14 @@ public class HumService extends Service {
                         art = sq;
                         publishMeta();
                         nm.notify(NOTE, build());
+                        if (chapterState != null && !chapterSig.isEmpty()) {   // put the new cover on the Chapters notification
+                            chapterSig = "";
+                            try {
+                                chapters(chapterState);
+                            } catch (Throwable e) {
+                                report(e);
+                            }
+                        }
                     });
                 }
             } catch (Exception ignored) {
