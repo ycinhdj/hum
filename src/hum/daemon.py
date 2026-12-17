@@ -307,6 +307,10 @@ class Daemon:
         except OSError as e:
             print("hum daemon: companion port:", e, flush=True)
             return
+        try:                                               # covers for the companion, from hum's own cache
+            await asyncio.start_server(self.cover_conn, "127.0.0.1", self.cfg["companion_port"] + 1)
+        except OSError as e:
+            print("hum daemon: cover port:", e, flush=True)
         await self.c.command("set_property", COMPANION, False)
         self.woke_at = time.monotonic()
         wake_companion()
@@ -320,6 +324,24 @@ class Daemon:
             if not self.companions and self.vid and not self.paused and time.monotonic() - self.woke_at >= 60:
                 self.woke_at = time.monotonic()
                 wake_companion()
+
+    async def cover_conn(self, reader, writer):
+        """GET /cover/<vid>: the cached cover (the same one the TUI shows), so the app needn't fetch it from Google."""
+        try:
+            line = (await asyncio.wait_for(reader.readline(), 5)).decode("latin-1").split()
+            vid = line[1].rsplit("/", 1)[-1] if len(line) > 1 and line[1].startswith("/cover/") else ""
+            f = paths.cache("covers", f"{vid}.jpg") if vid.replace("-", "").replace("_", "").isalnum() else ""
+            if f and os.path.exists(f):
+                with open(f, "rb") as fh:
+                    body = fh.read()
+                writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % len(body) + body)
+            else:
+                writer.write(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            await writer.drain()
+        except Exception:
+            pass
+        finally:
+            writer.close()
 
     async def accent_of(self, vid, thumb):
         """The cover's accent colour as #rrggbb (cached): the companion widget is tinted with it."""
@@ -342,6 +364,11 @@ class Daemon:
                             duration=m.get("duration") or 0, thumb=f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg" if vid else ""))
         return pos, len(pl), out
 
+    async def cover_url(self, vid, thumb):
+        """The cover as the companion should fetch it: from our cache on localhost once it is there."""
+        f = await asyncio.to_thread(art.fetch, vid, thumb)
+        return f"http://127.0.0.1:{self.cfg['companion_port'] + 1}/cover/{vid}" if f else await asyncio.to_thread(art.best_url, vid, thumb)
+
     async def state_msg(self):
         vid = self.vid
         m = await self.meta(vid) if vid else {}
@@ -351,7 +378,7 @@ class Daemon:
                     artist=m.get("sub", ""), album=m.get("album") or "", duration=self.duration or m.get("duration") or 0,
                     position=pos or 0, playing=bool(vid) and not self.paused,
                     accent=await self.accent_of(vid, m.get("thumb")) if vid else "",
-                    index=q[0], count=q[1], queue=q[2], art=(await asyncio.to_thread(art.best_url, vid, m.get("thumb")) if vid else ""))
+                    index=q[0], count=q[1], queue=q[2], art=await self.cover_url(vid, m.get("thumb")) if vid else "", web_art=(await asyncio.to_thread(art.best_url, vid, m.get("thumb")) if vid else ""))
 
     async def broadcast(self):
         if not self.companions:
@@ -477,10 +504,16 @@ def _tail(path, n):
 
 def main():
     # one daemon per user, like a server: a second `hum daemon` (two hums started at once) just leaves
+    # (wait a little: right after `hum quit` the old daemon may still be exiting and holding the lock)
     lock = open(paths.state("daemon.lock"), "w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        print("hum daemon: already running", flush=True)
-        return
+    end = time.monotonic() + 10
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if time.monotonic() > end or running():
+                print("hum daemon: already running", flush=True)
+                return
+            time.sleep(0.2)
     asyncio.run(Daemon().run())
