@@ -1,0 +1,7 @@
+<!-- one chapter in the full widget's list: number, title, start time, and its own loop button -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/row" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:paddingStart="16dp" android:paddingEnd="8dp" android:minHeight="44dp" android:background="?android:attr/selectableItemBackground">
+    <TextView android:id="@+id/row_num" android:layout_width="28dp" android:layout_height="wrap_content" android:textColor="#77FFFFFF" android:textSize="12sp" android:fontFeatureSettings="tnum" android:gravity="center_horizontal" />
+    <TextView android:id="@+id/row_title" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="8dp" android:textColor="#FFFFFFFF" android:textSize="14sp" android:singleLine="true" android:ellipsize="end" />
+    <TextView android:id="@+id/row_time" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#77FFFFFF" android:textSize="12sp" android:layout_marginStart="8dp" android:fontFeatureSettings="tnum" />
+    <ImageView android:id="@+id/row_loop" android:layout_width="36dp" android:layout_height="36dp" android:padding="9dp" android:src="@drawable/w_loop_ch" android:background="?android:attr/selectableItemBackgroundBorderless" android:contentDescription="Loop this chapter" />
+</LinearLayout>

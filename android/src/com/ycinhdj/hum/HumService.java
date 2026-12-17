@@ -133,8 +133,14 @@ public class HumService extends Service {
         else if ("prev".equals(a)) send("{\"cmd\":\"prev\"}");
         else if ("autoplay".equals(a)) send("{\"cmd\":\"autoplay\"}");
         else if ("loop".equals(a)) send("{\"cmd\":\"loop\"}");
-        else if ("play-index".equals(a) && intent.getIntExtra("i", -1) >= 0)
-            send("{\"cmd\":\"play-index\",\"i\":" + intent.getIntExtra("i", -1) + "}");
+        else if (("play-index".equals(a) || "row".equals(a)) && intent.getIntExtra("i", -1) >= 0) {   // a widget list row
+            String kind = intent.getStringExtra("kind");
+            if (kind == null || !(kind.equals("chapter") || kind.equals("loop-chapter"))) kind = "play-index";
+            send("{\"cmd\":\"" + kind + "\",\"i\":" + intent.getIntExtra("i", -1) + "}");
+        } else if ("list-queue".equals(a) || "list-chapters".equals(a)) {                          // the widget's list tabs
+            Prefs.setList(this, a.substring(5));
+            Widget.updateAll(this);
+        }
         return START_NOT_STICKY;
     }
 
@@ -185,7 +191,8 @@ public class HumService extends Service {
     void apply(JSONObject j) {
         String newVid = j.optString("vid", "");
         title = j.optString("title", newVid);
-        artist = j.optString("artist", "");
+        String chapter = j.optString("chapter_label", "");  // the subtitle names the chapter playing, if any
+        artist = chapter.isEmpty() ? j.optString("artist", "") : chapter;
         album = j.optString("album", "");
         duration = (long) (j.optDouble("duration", 0) * 1000);
         playing = j.optBoolean("playing", false);
@@ -199,12 +206,14 @@ public class HumService extends Service {
         }
         publishMeta();
         widget(j, newVid);
-        boolean auto = j.optBoolean("autoplay"), loop = j.optBoolean("loop");
+        boolean auto = j.optBoolean("autoplay");
+        String lm = Widget.loopMode(j);
         session.setPlaybackState(new PlaybackState.Builder()
                 .addCustomAction(new PlaybackState.CustomAction.Builder("autoplay",
                         auto ? "Radio autoplay: on" : "Radio autoplay: off", auto ? R.drawable.w_auto : R.drawable.w_auto_off).build())
                 .addCustomAction(new PlaybackState.CustomAction.Builder("loop",
-                        loop ? "Repeat: on" : "Repeat: off", loop ? R.drawable.w_loop : R.drawable.w_loop_off).build())
+                        lm.equals("chapter") ? "Repeat: this chapter" : lm.equals("track") ? "Repeat: this track" : "Repeat: off",
+                        Widget.loopIcon(lm)).build())
                 .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
                         | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS
                         | PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_STOP)
@@ -258,7 +267,8 @@ public class HumService extends Service {
         }
         Widget.save(this, j);
         JSONArray q = j.optJSONArray("queue");
-        StringBuilder sig = new StringBuilder(forVid).append(j.optBoolean("playing")).append(j.optBoolean("autoplay")).append(j.optBoolean("loop")).append(j.optInt("index")).append(j.optInt("count"));
+        StringBuilder sig = new StringBuilder(forVid).append(j.optBoolean("playing")).append(j.optBoolean("autoplay")).append(Widget.loopMode(j)).append(j.optInt("index")).append(j.optInt("count"))
+                .append('§').append(j.optInt("chapter", -1)).append('/').append(j.optJSONArray("chapters") == null ? 0 : j.optJSONArray("chapters").length());
         if (q != null) for (int k = 0; k < q.length(); k++) sig.append(q.optJSONObject(k).optString("vid"));
         boolean changed = !sig.toString().equals(widgetSig);
         boolean newTrack = !widgetSig.startsWith(forVid) || widgetSig.isEmpty();

@@ -23,4 +23,13 @@ final class Prefs {
     static boolean accent(Context c) {
         return p(c).getBoolean("accent", true);
     }
+
+    /** The full widget's list: "chapters" (when the video has them) or "queue". */
+    static String list(Context c) {
+        return p(c).getString("list", "chapters");
+    }
+
+    static void setList(Context c, String v) {
+        p(c).edit().putString("list", v).apply();
+    }
 }

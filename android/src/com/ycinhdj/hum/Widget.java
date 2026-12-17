@@ -37,7 +37,7 @@ import java.util.Map;
  */
 public class Widget extends AppWidgetProvider {
     static final String PREFS = "widget", STATE = "state";
-    static final int QUEUE_MAX = 12;
+    static final int QUEUE_MAX = 12, CHAPTERS_MAX = 100;
 
     @Override
     public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
@@ -223,7 +223,7 @@ public class Widget extends AppWidgetProvider {
         else if (layout == R.layout.w_strip) { text = widthDp - 202; ts = 14; as = 12; }
         else if (layout == R.layout.w_square) { text = widthDp - 78; ts = 15; as = 12; }
         else return layout;
-        String[] ta = feat(s.optString("title"), s.optString("artist"));
+        String[] ta = names(s);
         android.util.DisplayMetrics dm = c.getResources().getDisplayMetrics();
         float room = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_DIP, text, dm);
         Paint p = new Paint();
@@ -246,7 +246,7 @@ public class Widget extends AppWidgetProvider {
 
         // text: the track, or what to do when there is none
         if (layout != R.layout.w_tiny) {
-            String[] ta = feat(s.optString("title"), s.optString("artist"));
+            String[] ta = names(s);
             v.setTextViewText(R.id.title, has ? ta[0] : "hum");
             v.setTextViewText(R.id.artist, has ? ta[1] : live ? "Nothing playing" : "Start hum in Termux");
             v.setTextColor(R.id.artist, has ? lighten(accent) : 0x99FFFFFF);
@@ -287,13 +287,81 @@ public class Widget extends AppWidgetProvider {
             v.setOnClickPendingIntent(R.id.auto, cmd(c, "autoplay"));
             v.setOnClickPendingIntent(R.id.loop, cmd(c, "loop"));
             v.setInt(R.id.auto, "setColorFilter", s.optBoolean("autoplay") ? lighten(accent) : 0x80FFFFFF);
-            v.setInt(R.id.loop, "setColorFilter", s.optBoolean("loop") ? lighten(accent) : 0x80FFFFFF);
+            String lm = loopMode(s);
+            v.setImageViewResource(R.id.loop, loopIcon(lm));
+            v.setInt(R.id.loop, "setColorFilter", lm.equals("off") ? 0x80FFFFFF : lighten(accent));
         }
         if (layout != R.layout.w_tiny) v.setOnClickPendingIntent(R.id.body, openTermux(c));
         else v.setOnClickPendingIntent(android.R.id.background, cmd(c, "toggle"));
 
-        if (layout == R.layout.w_full) queue(c, s, img, v);
+        if (layout == R.layout.w_full) {
+            JSONArray chs = s.optJSONArray("chapters");
+            boolean hasCh = has && chs != null && chs.length() > 0;
+            boolean showCh = hasCh && Prefs.list(c).equals("chapters");
+            if (showCh) chapters(c, s, chs, v, accent);
+            else queue(c, s, img, v);
+            // the list's tabs: UP NEXT | CHAPTERS (only when the video has chapters); the counter follows the list
+            v.setViewVisibility(R.id.tab_chapters, hasCh ? View.VISIBLE : View.GONE);
+            v.setTextColor(R.id.tab_queue, showCh ? 0x66FFFFFF : 0xCCFFFFFF);
+            v.setTextColor(R.id.tab_chapters, showCh ? 0xCCFFFFFF : 0x66FFFFFF);
+            v.setOnClickPendingIntent(R.id.tab_queue, cmd(c, "list-queue"));
+            v.setOnClickPendingIntent(R.id.tab_chapters, cmd(c, "list-chapters"));
+            if (showCh) v.setTextViewText(R.id.label, s.optInt("chapter", -1) >= 0 ? (s.optInt("chapter") + 1) + " / " + chs.length() : chs.length() + "");
+            if (hasCh) v.setViewVisibility(R.id.upnext, View.VISIBLE);
+        }
         return v;
+    }
+
+    /** Title and subtitle: the subtitle is the chapter playing ("4/12 · Name") when the video has chapters. */
+    static String[] names(JSONObject s) {
+        String[] ta = feat(s.optString("title"), s.optString("artist"));
+        String ch = s.optString("chapter_label", "");
+        if (!ch.isEmpty()) ta[1] = ch;
+        return ta;
+    }
+
+    /** off, chapter or track; older hum sends only the loop flag. */
+    static String loopMode(JSONObject s) {
+        String m = s.optString("loop_mode", "");
+        return m.isEmpty() ? (s.optBoolean("loop") ? "track" : "off") : m;
+    }
+
+    static int loopIcon(String mode) {
+        return mode.equals("chapter") ? R.drawable.w_loop_ch : mode.equals("track") ? R.drawable.w_loop : R.drawable.w_loop_off;
+    }
+
+    /** The chapters of the video: tap one to play it, its ⟲ to loop it. The list opens on the chapter playing. */
+    static void chapters(Context c, JSONObject s, JSONArray chs, RemoteViews v, int accent) {
+        int cur = s.optInt("chapter", -1);
+        boolean looping = loopMode(s).equals("chapter");
+        int lit = lighten(accent);
+        RemoteViews.RemoteCollectionItems.Builder items = new RemoteViews.RemoteCollectionItems.Builder().setHasStableIds(true);
+        int from = Math.max(0, Math.min(cur - 2, chs.length() - CHAPTERS_MAX)), n = 0;
+        for (int k = from; k < chs.length() && n < CHAPTERS_MAX; k++, n++) {
+            JSONObject ch = chs.optJSONObject(k);
+            if (ch == null) continue;
+            boolean now = k == cur;
+            RemoteViews row = new RemoteViews(c.getPackageName(), R.layout.w_chrow);
+            row.setTextViewText(R.id.row_num, now ? "▶" : String.valueOf(k + 1));
+            row.setTextColor(R.id.row_num, now ? lit : 0x77FFFFFF);
+            row.setTextViewText(R.id.row_title, ch.optString("title"));
+            row.setTextColor(R.id.row_title, now ? lit : 0xFFFFFFFF);
+            String at = time(ch.optDouble("start", 0));
+            row.setTextViewText(R.id.row_time, at.isEmpty() ? "0:00" : at);
+            row.setInt(R.id.row_loop, "setColorFilter", now && looping ? lit : 0x40FFFFFF);
+            row.setOnClickFillInIntent(R.id.row, new Intent().putExtra("kind", "chapter").putExtra("i", k));
+            row.setOnClickFillInIntent(R.id.row_loop, new Intent().putExtra("kind", "loop-chapter").putExtra("i", k));
+            items.addItem(1000 + k, row);
+        }
+        v.setRemoteAdapter(R.id.queue, items.setViewTypeCount(2).build());
+        v.setPendingIntentTemplate(R.id.queue, rowTemplate(c));
+        if (cur >= 0) v.setScrollPosition(R.id.queue, Math.max(0, cur - from - 1));
+    }
+
+    /** One template for every list row; the row's fill-in says what it is (kind) and which (i). */
+    static PendingIntent rowTemplate(Context c) {
+        Intent tpl = new Intent(c, HumService.class).setAction("row");
+        return PendingIntent.getForegroundService(c, 7, tpl, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
     static void queue(Context c, JSONObject s, Images img, RemoteViews v) {
@@ -312,15 +380,13 @@ public class Widget extends AppWidgetProvider {
                 Bitmap th = img.thumb(t.optString("vid", ""));
                 if (th != null) row.setImageViewBitmap(R.id.thumb, th);
                 else row.setImageViewResource(R.id.thumb, R.mipmap.ic_launcher);
-                row.setOnClickFillInIntent(R.id.row, new Intent().putExtra("i", t.optInt("i", -1)));
+                row.setOnClickFillInIntent(R.id.row, new Intent().putExtra("kind", "play-index").putExtra("i", t.optInt("i", -1)));
                 items.addItem(t.optInt("i", k), row);
             }
         }
         v.setViewVisibility(R.id.upnext, n > 0 ? View.VISIBLE : View.GONE);
-        v.setRemoteAdapter(R.id.queue, items.setViewTypeCount(1).build());
-        Intent tpl = new Intent(c, HumService.class).setAction("play-index");
-        v.setPendingIntentTemplate(R.id.queue,
-                PendingIntent.getForegroundService(c, 7, tpl, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+        v.setRemoteAdapter(R.id.queue, items.setViewTypeCount(2).build());
+        v.setPendingIntentTemplate(R.id.queue, rowTemplate(c));
     }
 
     static final java.util.regex.Pattern FEAT = java.util.regex.Pattern.compile("\\s*[(\\[](?:feat\\.?|ft\\.?|featuring)\\s+([^)\\]]+)[)\\]]", java.util.regex.Pattern.CASE_INSENSITIVE);
