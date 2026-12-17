@@ -175,6 +175,11 @@ class Daemon:
         if self.restoring:
             return
         pl = await self.c.get("playlist", [])
+        if not pl:
+            # mpv empties its playlist while quitting: only an empty queue that outlives that is real
+            await asyncio.sleep(1.5)
+            if self.c.closed.is_set() or await self.c.get("playlist", None) != []:
+                return
         meta = await self.c.get(mpv.META, {}) or {}
         ids = [yt.vid_of(e.get("filename", "")) for e in pl]
         state = dict(pos=await self.c.get("playlist-pos", -1), time=await self.c.get("time-pos", 0) or 0,
@@ -206,7 +211,6 @@ class Daemon:
                     c["options"] = dict(c["options"], start=str(max(0, int(st["time"]) - 2)))
                 await self.c.command(c)
             if 0 <= pos < len(items):
-                self.radio_done.add(items[pos]["id"])       # don't top up the radio just because we restored
                 await self.c.command("playlist-play-index", pos)
         finally:
             self.restoring = False
