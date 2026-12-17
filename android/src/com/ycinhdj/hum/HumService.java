@@ -23,7 +23,12 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.SystemClock;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
+
+import java.io.File;
+import java.util.HashSet;
+import java.util.Set;
 
 import java.io.BufferedReader;
 import java.io.InputStream;
@@ -50,6 +55,10 @@ public class HumService extends Service {
     MediaSession session;
     NotificationManager nm;
     volatile OutputStream out;
+    volatile String pending;                               // a tap that came before the link was up (widget cold start)
+    String widgetSig = "";
+    long widgetAt = 0;
+    final Runnable widgetNow = () -> { widgetAt = SystemClock.elapsedRealtime(); Widget.updateAll(this); };
     volatile boolean running = true;
     Thread link;
 
@@ -119,6 +128,8 @@ public class HumService extends Service {
         if ("toggle".equals(a)) send("{\"cmd\":\"toggle\"}");
         else if ("next".equals(a)) send("{\"cmd\":\"next\"}");
         else if ("prev".equals(a)) send("{\"cmd\":\"prev\"}");
+        else if ("play-index".equals(a) && intent.getIntExtra("i", -1) >= 0)
+            send("{\"cmd\":\"play-index\",\"i\":" + intent.getIntExtra("i", -1) + "}");
         return START_NOT_STICKY;
     }
 
@@ -129,6 +140,9 @@ public class HumService extends Service {
             try (Socket s = new Socket()) {
                 s.connect(new InetSocketAddress("127.0.0.1", PORT), 2000);
                 out = s.getOutputStream();
+                String p = pending;
+                pending = null;
+                if (p != null) send(p);
                 BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
                 String line;
                 while ((line = in.readLine()) != null) {
@@ -148,7 +162,10 @@ public class HumService extends Service {
 
     void send(String msg) {
         final OutputStream o = out;
-        if (o == null) return;
+        if (o == null) {
+            pending = msg;
+            return;
+        }
         new Thread(() -> {
             try {
                 synchronized (HumService.this) {
@@ -176,6 +193,7 @@ public class HumService extends Service {
             if (!url.isEmpty()) fetchArt(url, newVid);
         }
         publishMeta();
+        widget(j, newVid);
         session.setPlaybackState(new PlaybackState.Builder()
                 .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
                         | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS
@@ -207,8 +225,11 @@ public class HumService extends Service {
                     if (b == null) return;
                     int side = Math.min(b.getWidth(), b.getHeight());   // video thumbs are 16:9: keep the square middle
                     final Bitmap sq = Bitmap.createBitmap(b, (b.getWidth() - side) / 2, (b.getHeight() - side) / 2, side, side);
+                    Widget.saveCover(this, sq);
                     main.post(() -> {
                         if (!forVid.equals(vid)) return;
+                        main.removeCallbacks(widgetNow);
+                        widgetNow.run();
                         art = sq;
                         publishMeta();
                         nm.notify(NOTE, build());
@@ -216,6 +237,56 @@ public class HumService extends Service {
                 }
             } catch (Exception ignored) {
             }
+        }).start();
+    }
+
+    /** Save the state for the widget and redraw it when something it shows changed (not on every heartbeat). */
+    void widget(JSONObject j, String forVid) {
+        try {
+            j.put("connected", true);
+        } catch (Exception ignored) {
+        }
+        Widget.save(this, j);
+        JSONArray q = j.optJSONArray("queue");
+        StringBuilder sig = new StringBuilder(forVid).append(j.optBoolean("playing")).append(j.optInt("index")).append(j.optInt("count"));
+        if (q != null) for (int k = 0; k < q.length(); k++) sig.append(q.optJSONObject(k).optString("vid"));
+        boolean changed = !sig.toString().equals(widgetSig);
+        boolean newTrack = !widgetSig.startsWith(forVid) || widgetSig.isEmpty();
+        widgetSig = sig.toString();
+        fetchThumbs(q);
+        main.removeCallbacks(widgetNow);
+        if (newTrack && !forVid.isEmpty()) main.postDelayed(widgetNow, 2500);   // give the new cover a moment to arrive
+        else if (changed || SystemClock.elapsedRealtime() - widgetAt > 60000) widgetNow.run();   // progress: once a minute
+    }
+
+    /** Small rounded covers for the widget's up-next list, cached as files; stale ones are dropped. */
+    void fetchThumbs(JSONArray q) {
+        if (q == null) return;
+        final Set<String> want = new HashSet<>();
+        for (int k = 1; k < q.length() && k <= Widget.QUEUE_MAX; k++) want.add(q.optJSONObject(k).optString("vid"));
+        new Thread(() -> {
+            boolean got = false;
+            for (String v : want) {
+                File f = Widget.file(this, "t_" + v + ".png");
+                if (v.isEmpty() || f.exists()) continue;
+                try {
+                    HttpURLConnection c = (HttpURLConnection) new URL("https://i.ytimg.com/vi/" + v + "/mqdefault.jpg").openConnection();
+                    c.setConnectTimeout(8000);
+                    c.setReadTimeout(8000);
+                    try (InputStream is = c.getInputStream()) {
+                        Bitmap b = BitmapFactory.decodeStream(is);
+                        if (b == null) continue;
+                        int side = Math.min(b.getWidth(), b.getHeight());
+                        Bitmap sq = Bitmap.createBitmap(b, (b.getWidth() - side) / 2, (b.getHeight() - side) / 2, side, side);
+                        Widget.saveImage(this, "t_" + v + ".png", Widget.rounded(Bitmap.createScaledBitmap(sq, 80, 80, true), 14));
+                        got = true;
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            File[] old = Widget.file(this, "x").getParentFile().listFiles((d, n) -> n.startsWith("t_"));
+            if (old != null) for (File f : old) if (!want.contains(f.getName().substring(2, f.getName().length() - 4))) f.delete();
+            if (got) main.post(widgetNow);
         }).start();
     }
 
@@ -244,6 +315,15 @@ public class HumService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        JSONObject last = Widget.load(this);                // hum went away: the widget shows the last song, paused
+        try {
+            last.put("connected", false);
+            last.put("playing", false);
+        } catch (Exception ignored) {
+        }
+        Widget.save(this, last);
+        main.removeCallbacks(widgetNow);
+        Widget.updateAll(this);
         audio.unregisterAudioDeviceCallback(deviceCallback);
         unregisterReceiver(noisy);
         session.setActive(false);

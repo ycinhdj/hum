@@ -1,0 +1,265 @@
+package com.ycinhdj.hum;
+
+import android.app.PendingIntent;
+import android.appwidget.AppWidgetManager;
+import android.appwidget.AppWidgetProvider;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.BitmapShader;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.os.Build;
+import android.os.Bundle;
+import android.util.SizeF;
+import android.view.View;
+import android.widget.RemoteViews;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * The home-screen widget. It draws from the last state the service saved (JSON + images on disk), so it
+ * survives reboots and hum quitting. Android picks one of five layouts by the widget's size:
+ * tiny (cover + play), square (cover + title + play), strip (one row), card (player), full (player + up next).
+ */
+public class Widget extends AppWidgetProvider {
+    static final String PREFS = "widget", STATE = "state";
+    static final int QUEUE_MAX = 12;
+
+    @Override
+    public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
+        render(c, m, ids);
+    }
+
+    @Override
+    public void onAppWidgetOptionsChanged(Context c, AppWidgetManager m, int id, Bundle o) {
+        render(c, m, new int[]{id});                       // before Android 12 a resize means re-rendering ourselves
+    }
+
+    // ------------------------------------------------------------------ state, written by HumService
+
+    static void save(Context c, JSONObject state) {
+        c.getSharedPreferences(PREFS, 0).edit().putString(STATE, state.toString()).apply();
+    }
+
+    static JSONObject load(Context c) {
+        try {
+            return new JSONObject(c.getSharedPreferences(PREFS, 0).getString(STATE, "{}"));
+        } catch (Exception e) {
+            return new JSONObject();
+        }
+    }
+
+    static File file(Context c, String name) {
+        File d = new File(c.getFilesDir(), "widget");
+        d.mkdirs();
+        return new File(d, name);
+    }
+
+    static void saveImage(Context c, String name, Bitmap b) {
+        try (FileOutputStream o = new FileOutputStream(file(c, name))) {
+            b.compress(Bitmap.CompressFormat.PNG, 100, o);
+        } catch (Exception ignored) {
+        }
+    }
+
+    static Bitmap loadImage(Context c, String name) {
+        File f = file(c, name);
+        return f.exists() ? BitmapFactory.decodeFile(f.getPath()) : null;
+    }
+
+    /** The cover for the widget: sharp and rounded at `size` px, plus a soft blurred copy for the backdrop. */
+    static void saveCover(Context c, Bitmap square) {
+        saveImage(c, "cover.png", rounded(Bitmap.createScaledBitmap(square, 256, 256, true), 28));
+        saveImage(c, "fill.png", Bitmap.createScaledBitmap(square, 256, 256, true));
+        Bitmap small = Bitmap.createScaledBitmap(square, 10, 10, true);   // the launcher's upscale smooths it into a blur
+        saveImage(c, "blur.png", Bitmap.createScaledBitmap(small, 40, 40, true));
+    }
+
+    static Bitmap rounded(Bitmap b, float radiusPx) {
+        Bitmap out = Bitmap.createBitmap(b.getWidth(), b.getHeight(), Bitmap.Config.ARGB_8888);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setShader(new BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
+        new Canvas(out).drawRoundRect(new RectF(0, 0, b.getWidth(), b.getHeight()), radiusPx, radiusPx, p);
+        return out;
+    }
+
+    // ------------------------------------------------------------------ rendering
+
+    static void updateAll(Context c) {
+        AppWidgetManager m = AppWidgetManager.getInstance(c);
+        int[] ids = m.getAppWidgetIds(new ComponentName(c, Widget.class));
+        if (ids.length > 0) render(c, m, ids);
+    }
+
+    static void render(Context c, AppWidgetManager m, int[] ids) {
+        JSONObject s = load(c);
+        Images img = new Images(c);
+        for (int id : ids) {
+            RemoteViews v;
+            if (Build.VERSION.SDK_INT >= 31) {
+                Map<SizeF, RemoteViews> sizes = new HashMap<>();
+                sizes.put(new SizeF(40, 40), build(c, s, img, R.layout.w_tiny));
+                sizes.put(new SizeF(110, 110), build(c, s, img, R.layout.w_square));
+                sizes.put(new SizeF(180, 40), build(c, s, img, R.layout.w_strip));
+                sizes.put(new SizeF(180, 150), build(c, s, img, R.layout.w_card));
+                sizes.put(new SizeF(150, 270), build(c, s, img, R.layout.w_full));
+                v = new RemoteViews(sizes);
+            } else {
+                Bundle o = m.getAppWidgetOptions(id);
+                int w = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH), h = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT);
+                v = build(c, s, img, h < 100 ? (w < 180 ? R.layout.w_tiny : R.layout.w_strip) : w < 180 ? R.layout.w_square : R.layout.w_card);
+            }
+            try {
+                m.updateAppWidget(id, v);
+            } catch (Exception e) {                        // e.g. too large for the binder: drop the queue art and retry
+                img.thumbs.clear();
+                img.noThumbs = true;
+                m.updateAppWidget(id, build(c, s, img, R.layout.w_card));
+            }
+        }
+    }
+
+    /** Images are loaded once per render and the same Bitmap objects are shared by every layout,
+     *  so RemoteViews sends each only once. */
+    static class Images {
+        final Bitmap cover, fill, blur;
+        final Map<String, Bitmap> thumbs = new HashMap<>();
+        final Context c;
+        boolean noThumbs;
+
+        Images(Context c) {
+            this.c = c;
+            cover = loadImage(c, "cover.png");
+            fill = loadImage(c, "fill.png");
+            blur = loadImage(c, "blur.png");
+        }
+
+        Bitmap thumb(String vid) {
+            if (noThumbs || vid.isEmpty()) return null;
+            if (!thumbs.containsKey(vid)) thumbs.put(vid, loadImage(c, "t_" + vid + ".png"));
+            return thumbs.get(vid);
+        }
+    }
+
+    static PendingIntent cmd(Context c, String action) {
+        Intent i = new Intent(c, HumService.class).setAction(action);
+        return PendingIntent.getForegroundService(c, action.hashCode(), i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    static PendingIntent openTermux(Context c) {
+        Intent i = c.getPackageManager().getLaunchIntentForPackage("com.termux");
+        if (i == null) i = new Intent(Intent.ACTION_MAIN);
+        return PendingIntent.getActivity(c, 1, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    static int accent(JSONObject s) {
+        try {
+            String a = s.optString("accent", "");
+            return a.isEmpty() ? 0xFFE650A0 : Color.parseColor(a);
+        } catch (Exception e) {
+            return 0xFFE650A0;
+        }
+    }
+
+    static String time(double secs) {
+        int t = (int) Math.round(secs);
+        return t <= 0 ? "" : t >= 3600 ? String.format("%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60) : String.format("%d:%02d", t / 60, t % 60);
+    }
+
+    static RemoteViews build(Context c, JSONObject s, Images img, int layout) {
+        RemoteViews v = new RemoteViews(c.getPackageName(), layout);
+        boolean has = !s.optString("vid", "").isEmpty();
+        boolean live = s.optBoolean("connected", false);
+        boolean playing = has && live && s.optBoolean("playing", false);
+        int accent = accent(s);
+
+        // text: the track, or what to do when there is none
+        if (layout != R.layout.w_tiny) {
+            v.setTextViewText(R.id.title, has ? s.optString("title") : "hum");
+            v.setTextViewText(R.id.artist, has ? s.optString("artist") : live ? "Nothing playing" : "Start hum in Termux");
+            v.setTextColor(R.id.artist, has ? lighten(accent) : 0x99FFFFFF);
+        }
+        if (layout == R.layout.w_card || layout == R.layout.w_full) {
+            String album = s.optString("album", "");
+            v.setTextViewText(R.id.album, album);
+            v.setViewVisibility(R.id.album, album.isEmpty() ? View.GONE : View.VISIBLE);
+            int idx = s.optInt("index", -1), count = s.optInt("count", 0);
+            v.setTextViewText(R.id.label, !live ? "hum · paused" : count > 0 && idx >= 0 ? "hum · " + (idx + 1) + " of " + count : "hum");
+            double dur = s.optDouble("duration", 0), pos = s.optDouble("position", 0);
+            v.setProgressBar(R.id.progress, 1000, dur > 0 ? (int) (1000 * Math.min(1, pos / dur)) : 0, false);
+            if (Build.VERSION.SDK_INT >= 31) {
+                v.setColorStateList(R.id.progress, "setProgressTintList", ColorStateList.valueOf(accent));
+            }
+        }
+
+        // images
+        if (img.cover != null && has) {
+            if (layout == R.layout.w_tiny || layout == R.layout.w_square) v.setImageViewBitmap(R.id.cover_fill, img.fill);
+            else v.setImageViewBitmap(R.id.cover, img.cover);
+        }
+        if (layout != R.layout.w_tiny && layout != R.layout.w_square) {
+            if (img.blur != null && has) v.setImageViewBitmap(R.id.bg, img.blur);
+            else v.setInt(R.id.bg, "setBackgroundColor", 0xFF2A1840);
+        }
+
+        // controls: the play disc wears the cover's colour
+        v.setInt(R.id.play_bg, "setColorFilter", accent);
+        v.setImageViewResource(R.id.play_icon, playing ? R.drawable.w_pause : R.drawable.w_play);
+        v.setOnClickPendingIntent(R.id.play, cmd(c, "toggle"));
+        if (layout != R.layout.w_tiny && layout != R.layout.w_square) {
+            v.setOnClickPendingIntent(R.id.prev, cmd(c, "prev"));
+            v.setOnClickPendingIntent(R.id.next, cmd(c, "next"));
+        }
+        if (layout != R.layout.w_tiny) v.setOnClickPendingIntent(R.id.body, openTermux(c));
+        else v.setOnClickPendingIntent(android.R.id.background, cmd(c, "toggle"));
+
+        if (layout == R.layout.w_full) queue(c, s, img, v);
+        return v;
+    }
+
+    static void queue(Context c, JSONObject s, Images img, RemoteViews v) {
+        JSONArray q = s.optJSONArray("queue");
+        RemoteViews.RemoteCollectionItems.Builder items = new RemoteViews.RemoteCollectionItems.Builder().setHasStableIds(true);
+        int n = 0;
+        if (q != null) {
+            for (int k = 1; k < q.length() && n < QUEUE_MAX; k++, n++) {   // item 0 is the current track
+                JSONObject t = q.optJSONObject(k);
+                if (t == null) continue;
+                RemoteViews row = new RemoteViews(c.getPackageName(), R.layout.w_row);
+                row.setTextViewText(R.id.row_title, t.optString("title"));
+                row.setTextViewText(R.id.row_artist, t.optString("artist"));
+                row.setTextViewText(R.id.row_time, time(t.optDouble("duration", 0)));
+                Bitmap th = img.thumb(t.optString("vid", ""));
+                if (th != null) row.setImageViewBitmap(R.id.thumb, th);
+                else row.setImageViewResource(R.id.thumb, R.mipmap.ic_launcher);
+                row.setOnClickFillInIntent(R.id.row, new Intent().putExtra("i", t.optInt("i", -1)));
+                items.addItem(t.optInt("i", k), row);
+            }
+        }
+        v.setViewVisibility(R.id.upnext, n > 0 ? View.VISIBLE : View.GONE);
+        v.setRemoteAdapter(R.id.queue, items.setViewTypeCount(1).build());
+        Intent tpl = new Intent(c, HumService.class).setAction("play-index");
+        v.setPendingIntentTemplate(R.id.queue,
+                PendingIntent.getForegroundService(c, 7, tpl, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+    }
+
+    /** The accent lifted towards white so it reads as text on the dark backdrop. */
+    static int lighten(int c) {
+        int r = Color.red(c), g = Color.green(c), b = Color.blue(c);
+        return Color.rgb(r + (255 - r) / 4, g + (255 - g) / 4, b + (255 - b) / 4);
+    }
+}

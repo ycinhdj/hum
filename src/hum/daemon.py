@@ -103,6 +103,7 @@ class Daemon:
         self.has_api = bool(shutil.which("termux-notification"))
         self.saved_t = 0.0
         self.woke_at = 0.0
+        self.accents = {}
         self.paused_at = time.monotonic()
         self.companions = set()                            # connected Android companion apps (stream writers)
         self.duration = None
@@ -132,8 +133,8 @@ class Daemon:
         await self.c.observe("pause", self.on_pause)
         await self.c.observe("idle-active", self.on_idle)
         await self.c.observe("volume", self.on_volume)
-        await self.c.observe("playlist", lambda *_: self.spawn(self.save()))
-        await self.c.observe("playlist-pos", lambda *_: self.spawn(self.save()))
+        await self.c.observe("playlist", lambda *_: (self.spawn(self.save()), self.spawn(self.broadcast())))
+        await self.c.observe("playlist-pos", lambda *_: (self.spawn(self.save()), self.spawn(self.broadcast())))
         await self.c.observe("playlist-pos", lambda *_: self.spawn(self.check_autoplay()))
         await self.c.observe("playlist-count", lambda *_: self.spawn(self.check_autoplay()))
         await self.c.observe("time-pos/full", self.on_time)
@@ -320,13 +321,37 @@ class Daemon:
                 self.woke_at = time.monotonic()
                 wake_companion()
 
+    async def accent_of(self, vid, thumb):
+        """The cover's accent colour as #rrggbb (cached): the companion widget is tinted with it."""
+        if vid not in self.accents:
+            def work():
+                f = art.fetch(vid, thumb)
+                return "#%02x%02x%02x" % art.accent(f) if f else ""
+            self.accents[vid] = await asyncio.to_thread(work)
+        return self.accents[vid]
+
+    async def queue_msg(self, window=24):
+        """The playlist from the current track on, for the widget: [{i, vid, title, artist, duration, thumb}]."""
+        pl = await self.c.get("playlist", []) or []
+        pos = next((i for i, e in enumerate(pl) if e.get("current")), -1)
+        out = []
+        for i in range(max(pos, 0), min(len(pl), max(pos, 0) + window)):
+            vid = yt.vid_of(pl[i].get("filename", "")) or ""
+            m = await self.meta(vid) if vid else {}
+            out.append(dict(i=i, vid=vid, title=m.get("title") or pl[i].get("title") or vid, artist=m.get("sub", ""),
+                            duration=m.get("duration") or 0, thumb=f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg" if vid else ""))
+        return pos, len(pl), out
+
     async def state_msg(self):
         vid = self.vid
         m = await self.meta(vid) if vid else {}
+        q = await self.queue_msg()
         pos = await self.c.get("time-pos", 0) if vid else 0
         return dict(vid=vid or "", title=m.get("title") or (await self.c.get("media-title", "") if vid else ""),
                     artist=m.get("sub", ""), album=m.get("album") or "", duration=self.duration or m.get("duration") or 0,
-                    position=pos or 0, playing=bool(vid) and not self.paused, art=(await asyncio.to_thread(art.best_url, vid, m.get("thumb")) if vid else ""))
+                    position=pos or 0, playing=bool(vid) and not self.paused,
+                    accent=await self.accent_of(vid, m.get("thumb")) if vid else "",
+                    index=q[0], count=q[1], queue=q[2], art=(await asyncio.to_thread(art.best_url, vid, m.get("thumb")) if vid else ""))
 
     async def broadcast(self):
         if not self.companions:
@@ -386,6 +411,9 @@ class Daemon:
                 await self.c.command("seek", 0, "absolute")
             else:
                 await self.c.command("playlist-prev", "force")
+        elif cmd == "play-index" and isinstance(msg.get("i"), int):   # a tap on the widget's queue
+            await self.c.command("playlist-play-index", msg["i"])
+            await self.c.command("set_property", "pause", False)
         elif cmd == "seek" and isinstance(msg.get("t"), (int, float)):
             await self.c.command("seek", msg["t"], "absolute")
 
