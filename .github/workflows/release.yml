@@ -1,0 +1,74 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: tag matches the version
+        run: |
+          v=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/hum/__init__.py)
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME but src/hum/__init__.py says $v"; exit 1; }
+
+  ci:
+    needs: check
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: wheel + sdist
+        run: pip install build && python -m build
+      - name: companion app, signed with the release key
+        env:
+          HUM_KEYSTORE_B64: ${{ secrets.HUM_KEYSTORE_B64 }}
+          HUM_KEYSTORE_PASS: ${{ secrets.HUM_KEYSTORE_PASS }}
+        run: |
+          . scripts/android-env.sh
+          echo "$HUM_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          HUM_KEYSTORE="$RUNNER_TEMP/release.keystore" HUM_REQUIRE_KEY=1 bash android/build.sh
+          rm -f "$RUNNER_TEMP/release.keystore"
+          cp android/hum-companion.apk dist/
+      - name: checksums
+        run: cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
+      - name: release notes
+        run: |
+          prev=$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)
+          {
+            echo "Install or update:"
+            echo
+            echo '```sh'
+            echo "curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/install.sh | sh"
+            echo '```'
+            echo
+            echo "## Changes"
+            echo
+            git log --no-merges --format='- %s' ${prev:+"$prev.."}"$GITHUB_REF_NAME"
+          } > notes.md
+          cat notes.md
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --title "hum ${GITHUB_REF_NAME#v}" \
+            --notes-file notes.md --verify-tag --latest

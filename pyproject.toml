@@ -4,15 +4,30 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hum"
-version = "0.1.0"
+dynamic = ["version"]
 description = "YouTube music in your terminal: search, queue, radio, synced lyrics, chapters, lock screen controls"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
-dependencies = ["textual>=1.0", "yt-dlp[default]>=2025.10", "ytmusicapi>=1.8", "pillow"]
+dependencies = [
+    "textual>=1.0",
+    "yt-dlp>=2025.10",
+    "yt-dlp-ejs",          # YouTube's JS challenges, solved with node or deno
+    "ytmusicapi>=1.8",
+    "pillow",              # on Termux: pkg install python-pillow (no compiler needed)
+]
+
+[project.urls]
+Homepage = "https://github.com/ycinhdj/hum"
+
+[project.optional-dependencies]
+test = ["pytest"]
 
 [project.scripts]
 hum = "hum.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "hum.__version__" }
 
 [tool.setuptools.package-data]
 hum = ["assets/*.png"]

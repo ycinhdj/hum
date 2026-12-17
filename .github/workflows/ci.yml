@@ -1,0 +1,99 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:          # release.yml runs the same checks before publishing
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install '.[test]'
+      - run: python -m pytest -q tests
+      - run: hum --version
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck -s sh install.sh && shellcheck android/build.sh scripts/*.sh
+
+  dist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: wheel + sdist
+        run: |
+          pip install build
+          python -m build
+          ls dist/hum-*-py3-none-any.whl      # pure Python: one wheel for every arch
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: companion app (CI-signed; releases use the release key)
+        run: |
+          . scripts/android-env.sh
+          bash android/build.sh
+          cp android/hum-companion.apk dist/
+      - name: checksums
+        run: cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  # The installer, end to end, in real Termux on all four architectures (termux-docker).
+  termux:
+    name: termux (${{ matrix.arch }})
+    needs: dist
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-latest }
+          - { arch: i686, runner: ubuntu-latest }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+          - { arch: arm, runner: ubuntu-24.04-arm, qemu: true }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - if: matrix.qemu
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm
+      - name: install hum in Termux
+        run: |
+          chmod -R a+rX dist install.sh
+          docker run --rm --privileged --security-opt seccomp=unconfined \
+            -v "$PWD:/src:ro" termux/termux-docker:${{ matrix.arch }} \
+            bash -c 'set -e
+              cp -r /src/dist ~/dist && cp /src/install.sh ~/
+              yes | pkg update >/dev/null 2>&1 || true
+              HUM_DIST=~/dist HUM_NO_APP=1 sh ~/install.sh
+              hum --version
+              hum --help >/dev/null
+              ~/.local/share/hum/venv/bin/python -c "import hum.tui, hum.stage, hum.daemon; print(hum.daemon.ytdlp_path())"
+              mpv --version | head -n1
+              node --version'

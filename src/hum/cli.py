@@ -20,7 +20,10 @@ hum autoplay on|off       radio top-up when the queue runs out
 hum status [--json]       what is playing
 hum queue                 the queue
 hum quit                  stop playback and the daemon
+hum update                update hum, yt-dlp and the companion app (re-runs the installer)
 """
+
+INSTALLER = "https://raw.githubusercontent.com/ycinhdj/hum/main/install.sh"
 
 
 def _items(arg):
@@ -82,6 +85,11 @@ def main(argv=None):
         return
     if argv[0] == "daemon":
         return daemon.main()
+    if argv[0] == "update":
+        import shlex
+        import subprocess
+        args = " ".join(shlex.quote(a) for a in argv[1:])
+        raise SystemExit(subprocess.call(["sh", "-c", f"curl -fsSL {INSTALLER} | sh -s -- {args}"]))
     p = argparse.ArgumentParser(prog="hum", usage=HELP, add_help=False)
     p.add_argument("cmd")
     p.add_argument("rest", nargs="*")

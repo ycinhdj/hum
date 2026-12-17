@@ -1,5 +1,7 @@
 <p align="center"><img src="brand/banner.svg" alt="hum" width="100%"></p>
 
+<p align="center"><a href="https://github.com/ycinhdj/hum/actions/workflows/ci.yml"><img src="https://github.com/ycinhdj/hum/actions/workflows/ci.yml/badge.svg" alt="ci"></a> <a href="https://github.com/ycinhdj/hum/releases/latest"><img src="https://img.shields.io/github/v/release/ycinhdj/hum?color=a855f7" alt="release"></a></p>
+
 # hum
 
 YouTube music in your terminal. Made for Termux and herdr, and it runs on any Linux box with mpv.
@@ -40,18 +42,21 @@ YouTube music in your terminal. Made for Termux and herdr, and it runs on any Li
   watch controls. Without the app, hum falls back to a Termux:API notification with buttons. It also holds a wake lock
   while playing.
 
-## Install (Termux)
+## Install
 
 ```sh
-pkg install mpv python python-pillow nodejs termux-api
-git clone https://github.com/ycinhdj/hum && cd hum
-pip install -e .
+curl -fsSL https://raw.githubusercontent.com/ycinhdj/hum/main/install.sh | sh
 ```
 
-`termux-api` (the package plus the Termux:API app) is optional: it gives you the notification and the wake lock.
-YouTube needs a JavaScript runtime for its player challenges, and hum points yt-dlp at `node`.
+One command, on Termux (aarch64, arm, x86_64, i686) and desktop Linux:
 
-On other Linux: `mpv`, `node` (or `deno`) and Python 3.11+, then `pip install .`.
+- **Termux:** installs `mpv`, `nodejs`, `python-pillow` and `termux-api` with `pkg` when they're missing. It also opens the
+  Android installer for the companion app (one tap). Install the Termux:API app from F-Droid too, for the wake lock.
+- **Linux:** needs `mpv`, Python 3.11+ (with `venv`) and `node` or `deno`. If one is missing, the installer says what to install.
+- **Either way:** hum goes into its own virtualenv (`~/.local/share/hum`), checked against the release's `SHA256SUMS`.
+
+`hum update` updates hum, yt-dlp and the companion app. Options:
+`… | sh -s -- --version 0.2.0`, `--no-app`, `--uninstall`.
 
 ## Use
 
@@ -91,13 +96,15 @@ The mouse works too: click tabs, rows and the seek bar.
 
 Termux can't register a media session, so `android/` holds a tiny app (one service, plain Java, no Gradle) that can.
 The daemon serves line-JSON state on `127.0.0.1:47811` and launches the app with `am start`. The app mirrors that
-state into a `MediaSession` and sends button presses back.
+state into a `MediaSession` and sends button presses back. Releases ship it signed, and the installer installs it.
+To build it yourself (on the phone: `pkg install openjdk-21 aapt2 d8 apksigner`, plus an `android.jar`):
+`bash android/build.sh`.
 
-```sh
-pkg install openjdk-21 aapt2 d8 apksigner
-# plus an android.jar, e.g. from Google's platform-36 zip, in ~/.local/opt/android-sdk/android-36/
-bash android/build.sh          # -> android/hum-companion.apk, then install it
-```
+## Releases
+
+`scripts/release.sh X.Y.Z` bumps the version, then tags and pushes. GitHub Actions then runs the tests on Python
+3.11–3.14, lint, and the installer end to end in real Termux on all four architectures. Finally it publishes the wheel,
+the signed companion APK and `SHA256SUMS`.
 
 ## Config
 

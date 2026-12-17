@@ -20,10 +20,17 @@ import time
 from . import art, config, mpv, paths, yt
 
 
+def ytdlp_path():
+    """The yt-dlp that belongs to this Python (an installed hum lives in a venv, off PATH), else PATH's."""
+    own = os.path.join(os.path.dirname(sys.executable), "yt-dlp")
+    return own if os.access(own, os.X_OK) else (shutil.which("yt-dlp") or "yt-dlp")
+
+
 def mpv_args(sock):
     c = config.load()
     return ["mpv", "--idle=yes", "--no-video", "--no-terminal", "--force-window=no",
             f"--input-ipc-server={sock}",
+            f"--script-opts-append=ytdl_hook-ytdl_path={ytdlp_path()}",
             "--ytdl-format=bestaudio/best",
             "--ytdl-raw-options-append=js-runtimes=node",
             "--prefetch-playlist=yes", "--cache=yes", "--demuxer-max-bytes=64MiB",
