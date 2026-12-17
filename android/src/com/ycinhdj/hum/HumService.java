@@ -443,7 +443,7 @@ public class HumService extends Service {
         Widget.save(this, j);
         JSONArray q = j.optJSONArray("queue");
         StringBuilder sig = new StringBuilder(forVid).append(j.optBoolean("playing")).append(j.optBoolean("autoplay")).append(Widget.loopMode(j)).append(j.optInt("index")).append(j.optInt("count"))
-                .append('§').append(j.optInt("chapter", -1)).append('/').append(j.optJSONArray("chapters") == null ? 0 : j.optJSONArray("chapters").length());
+                .append('⤓').append(j.optString("dl_label")).append('§').append(j.optInt("chapter", -1)).append('/').append(j.optJSONArray("chapters") == null ? 0 : j.optJSONArray("chapters").length());
         if (q != null) for (int k = 0; k < q.length(); k++) sig.append(q.optJSONObject(k).optString("vid"));
         boolean changed = !sig.toString().equals(widgetSig);
         boolean newTrack = !widgetSig.startsWith(forVid) || widgetSig.isEmpty();

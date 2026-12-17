@@ -241,7 +241,7 @@ class Stage(Widget):
         items = [("∞", "autoplay", acc if st.get("autoplay") else DIM), ("|◀", "prev", WHITE),
                  (play, "toggle", None), ("▶|", "next", WHITE),
                  ("⟲¹" if loop else "⟲", "loop", acc if (loop or st.get("loop-file") == "inf") else DIM),
-                 ("⤓", "download", DIM)]
+                 (a.dl_label() or "⤓", "download", acc if a.dl_label() else DIM)]
         gap = 5 if tw >= 40 else 3
         total = sum(cell_len(s) for s, _, _ in items) + gap * (len(items) - 1)
         x = tx + (tw - total) // 2 if not landscape else tx

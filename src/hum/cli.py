@@ -20,7 +20,7 @@ hum autoplay on|off       radio top-up when the queue runs out
 hum chapters              the chapters of this video (if it has some)
 hum chapter N|next|prev   play chapter N (from 1), or the next / previous one
 hum loop [off|chapter|track]   repeat this chapter or the track; no argument = cycle
-hum download [chapter [N]]     save the song (or this chapter, or chapter N) to Music/hum as m4a
+hum download [chapter [N]]     save the song (or this chapter, or chapter N) to Music/hum
 hum status [--json]       what is playing
 hum queue                 the queue
 hum fix-audio             reopen the audio output (if Android went silent)
@@ -189,8 +189,13 @@ def main(argv=None):
         elif words:
             raise SystemExit("usage: hum download [chapter [N]]")
         print(f"downloading {chapter['title'] if chapter else meta['title']}…", flush=True)
-        path = download.save(vid, meta, chapter, config.load())
-        print("saved", download.where(path))
+        tty = sys.stdout.isatty()
+
+        def progress(stage, pct):
+            if tty:
+                print(f"\r  {stage} {int(pct)}%   ", end="", flush=True)
+        path = download.save(vid, meta, chapter, config.load(), progress)
+        print(("\r" if tty else "") + "saved", download.where(path) + "      ")
     elif cmd in ("chapters", "chapter", "loop"):
         chs = chapters.parse(c.get("chapter-list"), c.get("duration"))
         cur = c.get("chapter")

@@ -257,7 +257,8 @@ public class Widget extends AppWidgetProvider {
                 String album = s.optString("album", "");
                 v.setTextViewText(R.id.album, album);
                 v.setViewVisibility(R.id.album, album.isEmpty() ? View.GONE : View.VISIBLE);
-                v.setTextViewText(R.id.label, !live ? "hum · paused" : count > 0 && idx >= 0 ? "hum · " + (idx + 1) + " of " + count : "hum");
+                String dl = s.optString("dl_label", "");
+                v.setTextViewText(R.id.label, !dl.isEmpty() ? "hum · " + dl : !live ? "hum · paused" : count > 0 && idx >= 0 ? "hum · " + (idx + 1) + " of " + count : "hum");
             } else {
                 v.setTextViewText(R.id.label, count > 0 && idx >= 0 ? (idx + 1) + " / " + count : "");
             }
@@ -309,6 +310,13 @@ public class Widget extends AppWidgetProvider {
             v.setViewVisibility(R.id.dl, has ? View.VISIBLE : View.GONE);   // ⤓ the song (a chapter: its row's ⤓)
             v.setOnClickPendingIntent(R.id.dl, cmd(c, "download"));
             if (showCh) v.setTextViewText(R.id.label, s.optInt("chapter", -1) >= 0 ? (s.optInt("chapter") + 1) + " / " + chs.length() : chs.length() + "");
+            String dl = s.optString("dl_label", "");          // a download under way: "⤓ 42%" in place of the counter
+            if (!dl.isEmpty()) {
+                v.setTextViewText(R.id.label, dl.replace("⤓ ", ""));
+                v.setTextColor(R.id.label, lighten(accent));
+            }
+            v.setInt(R.id.dl, "setColorFilter", dl.isEmpty() ? 0xFFFFFFFF : lighten(accent));
+            v.setInt(R.id.dl, "setImageAlpha", dl.isEmpty() ? 150 : 255);
             if (hasCh) v.setViewVisibility(R.id.upnext, View.VISIBLE);
         }
         return v;

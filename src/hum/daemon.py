@@ -113,6 +113,7 @@ class Daemon:
         self.restoring = False
         self.dl_lock = asyncio.Lock()                      # one download at a time
         self.dl_busy = set()
+        self.dl_state = None                               # the download under way: {name, stage, pct, queued}
 
     # -------------------------------------------------------------- lifecycle
     async def run(self):
@@ -417,7 +418,10 @@ class Daemon:
         q = await self.queue_msg()
         pos = await self.c.get("time-pos", 0) if vid else 0
         chs, ci, lm = await self.loop_info()
-        return dict(chapters=chs, chapter=ci, loop_mode=lm, chapter_label=chapters.label(chs, ci),
+        d = self.dl_state
+        return dict(download=d, dl_label=("⤓ " + (f"{d['pct']}%" if d["stage"] == "fetching" else "saving")
+                                          + (f" +{d['queued']}" if d.get("queued") else "")) if d else "",
+                    chapters=chs, chapter=ci, loop_mode=lm, chapter_label=chapters.label(chs, ci),
                     loop_a=await self.c.get("ab-loop-a", "no") if lm == "chapter" else None,
                     loop_b=await self.c.get("ab-loop-b", "no") if lm == "chapter" else None,
                     vid=vid or "", title=m.get("title") or (await self.c.get("media-title", "") if vid else ""),
@@ -537,17 +541,33 @@ class Daemon:
             return await self.tell(f"already downloading {name}", src)
         self.dl_busy.add(key)
         await self.tell(f"downloading {name}…", src)
+        loop = asyncio.get_running_loop()
+        last = [0.0, -100.0]
+
+        def progress(stage, pct):                          # from the download thread; a few updates, not hundreds
+            now = time.monotonic()
+            if stage == "fetching" and pct - last[1] < 4 and now - last[0] < 3:
+                return
+            last[:] = [now, pct]
+            loop.call_soon_threadsafe(self.set_dl, dict(name=name, stage=stage, pct=int(pct), queued=len(self.dl_busy) - 1))
         try:
             async with self.dl_lock:
-                path = await asyncio.to_thread(download.save, vid, m, chapter, self.cfg)
+                path = await asyncio.to_thread(download.save, vid, m, chapter, self.cfg, progress)
         except Exception as e:
             print(f"hum daemon: download failed: {e}", flush=True)
             why = str(e) if "ffmpeg" in str(e) else name
             return await self.tell(f"download failed: {why}", src, error=True)
         finally:
             self.dl_busy.discard(key)
+            self.set_dl(None)
         print(f"hum daemon: saved {path}", flush=True)
         await self.tell(f"saved {download.where(path)}", src, done=True)
+
+    def set_dl(self, state):
+        """Publish the download's progress: user-data/hum/download for the TUI, the state for the widget."""
+        self.dl_state = state
+        self.spawn(self.c.command("set_property", "user-data/hum/download", state or False))
+        self.spawn(self.broadcast())
 
     async def tell(self, text, src, error=False, done=False):
         """The TUI hears every download message (script-message hum-status); the phone shows a toast when the

@@ -169,6 +169,9 @@ class Bar(Widget):
         if isinstance(chap, int) and 0 <= chap < len(cl):
             chap_no, chap_name = f"  §{chap + 1}/{len(cl)}", chapters.clean(cl[chap].get("title") or "")
         flags = []
+        dl = a.dl_label()
+        if dl:
+            flags.append(dl)
         if loop:
             flags.append("⟲ chapter")
         elif st.get("loop-file") == "inf":
@@ -345,7 +348,8 @@ class HumApp(App):
         if await self.c.get(daemon.COMPANION) is False and self.cfg["companion"]:
             daemon.wake_companion()                        # we are on screen: Android allows the launch
         for p in ("path", "pause", "duration", "volume", "playlist", "playlist-pos", "playlist-count", "media-title",
-                  "chapter-list", "chapter", "ab-loop-a", "ab-loop-b", "loop-file", mpv.META, "user-data/hum/autoplay"):
+                  "chapter-list", "chapter", "ab-loop-a", "ab-loop-b", "loop-file", mpv.META, "user-data/hum/autoplay",
+                  "user-data/hum/download"):
             await self.c.observe(p, self.on_prop)
         await self.c.observe("time-pos", self.on_time)
         self.c.on_event(self.on_message)
@@ -364,7 +368,7 @@ class HumApp(App):
             self.meta = value or {}
             self.dirty |= {"bar", "queue", "now"}
             return
-        key = "autoplay" if name == "user-data/hum/autoplay" else name
+        key = {"user-data/hum/autoplay": "autoplay", "user-data/hum/download": "download"}.get(name, name)
         self.st[key] = value
         if name == "path":
             vid = yt.vid_of(value or "")
@@ -870,6 +874,13 @@ class HumApp(App):
             return
         for c in chapters.jump(self.chapter_list(), ev.option_index):
             self.cmd(*c)
+
+    def dl_label(self):
+        """"⤓ 42%" while a download runs ("⤓ saving" at the end, "+1" when another waits), else ""."""
+        d = self.st.get("download")
+        if not isinstance(d, dict):
+            return ""
+        return "⤓ " + (f"{d.get('pct', 0)}%" if d.get("stage") == "fetching" else "saving") + (f" +{d['queued']}" if d.get("queued") else "")
 
     def download(self, kind, i=None):
         """Ask the daemon to save the song or chapter i to Music/hum (it reports back via hum-status)."""

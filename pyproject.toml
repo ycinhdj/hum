@@ -15,6 +15,7 @@ dependencies = [
     "yt-dlp-ejs",          # YouTube's JS challenges, solved with node or deno
     "ytmusicapi>=1.8",
     "pillow",              # on Termux: pkg install python-pillow (no compiler needed)
+    "mutagen",             # tags, cover and lyrics in downloads
 ]
 
 [project.urls]

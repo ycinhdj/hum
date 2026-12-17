@@ -23,9 +23,12 @@ YouTube music in your terminal. Made on Termux, and it runs on any Linux box wit
 - **Chapters**, for videos that have them (long mixes, albums uploaded as one video): marked on the seek bar, named
   under it, and listed in their own tab (`6` or `c`). Jump to any chapter, or **loop one**: ⟲ cycles chapter → track
   → off. Uploader numbering ("03 - …", "[12:34] …") is stripped from the names. The phone gets them too (see below).
-- **Download** the song, or just one chapter, with ⤓ (or `D`): an m4a named "Channel - Song" or "Channel - Chapter",
-  with the cover and tags, in the phone's **Music/hum** folder (music apps see it right away). The audio is YouTube's
-  own, copied without re-encoding; a chapter is cut from the whole download, so the next one from the same mix is instant.
+- **Download** the song, or just one chapter, with ⤓ (or `D`): audio only, YouTube's best stream (usually Opus,
+  ~150 kbps) as it is, never re-encoded, named "Channel - Song" or "Channel - Chapter", in the phone's **Music/hum**
+  folder (music apps see it right away). Inside: the cover, the track info (a mix's "Song - Artist" chapter is
+  tagged as that song by that artist, track 7/18 of the mix) and the lyrics, synced when there are some. The progress
+  shows on the ⤓ button and the bar, and on the widget. A chapter is cut from the whole download, so the next one
+  from the same mix is instant.
 - **SponsorBlock**: skips the non-music parts of music videos (intros, talking). The lookup sends only a 4-character
   hash prefix, never the video id.
 - **Keeps playing** when you close it: playback lives in a background mpv. Quit and reopen, or drive it from the shell.
@@ -69,7 +72,7 @@ hum vol +5 | seek -10 | autoplay off
 hum chapters                 # list them (▶ playing, ⟲ looping)
 hum chapter 5 | next | prev  # jump
 hum loop chapter | track | off
-hum download                 # save the song to Music/hum (m4a, cover and tags)
+hum download                 # save the song to Music/hum (best audio, cover, tags, lyrics)
 hum download chapter [N]     # just this chapter (or chapter N)
 hum quit                     # stop the music and the background player
 ```
