@@ -172,6 +172,9 @@ class Bar(Widget):
         dl = a.dl_label()
         if dl:
             flags.append(dl)
+        sp = st.get("stream-path")
+        if isinstance(sp, str) and sp.startswith("/") and a.st.get("vid"):
+            flags.append("✓ offline")                         # playing the saved copy, not the stream
         if loop:
             flags.append("⟲ chapter")
         elif st.get("loop-file") == "inf":
@@ -352,7 +355,7 @@ class HumApp(App):
             daemon.wake_companion()                        # we are on screen: Android allows the launch
         for p in ("path", "pause", "duration", "volume", "playlist", "playlist-pos", "playlist-count", "media-title",
                   "chapter-list", "chapter", "ab-loop-a", "ab-loop-b", "loop-file", mpv.META, "user-data/hum/autoplay",
-                  "user-data/hum/download"):
+                  "user-data/hum/download", "stream-path"):
             await self.c.observe(p, self.on_prop)
         await self.c.observe("time-pos", self.on_time)
         self.c.on_event(self.on_message)

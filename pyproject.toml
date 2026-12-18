@@ -31,7 +31,7 @@ hum = "hum.cli:main"
 version = { attr = "hum.__version__" }
 
 [tool.setuptools.package-data]
-hum = ["assets/*.png"]
+hum = ["assets/*.png", "assets/*.lua"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

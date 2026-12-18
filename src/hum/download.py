@@ -54,7 +54,11 @@ def split_song(name):
     return (m.group(1).strip(), m.group(2).strip()) if m else (name, None)
 
 
-def source(vid, progress=None):
+class Cancelled(Exception):
+    """The download was called off (a second tap on its ⤓)."""
+
+
+def source(vid, progress=None, cancel=None):
     """(path, info): the video's whole audio in the cache, its best stream, downloaded once. progress(0..100)."""
     info_f = paths.cache("downloads", f"{vid}.json")
     try:
@@ -69,6 +73,8 @@ def source(vid, progress=None):
     import yt_dlp
 
     def hook(d):
+        if cancel is not None and cancel.is_set():
+            raise Cancelled()
         if progress and d.get("status") == "downloading":
             total = d.get("total_bytes") or d.get("total_bytes_estimate")
             if total:
@@ -78,7 +84,12 @@ def source(vid, progress=None):
                 format="bestaudio/best", outtmpl=paths.cache("downloads", f"{vid}.%(ext)s"),
                 http_chunk_size=10 << 20, retries=5, progress_hooks=[hook])
     with yt_dlp.YoutubeDL(opts) as y:
-        info = y.extract_info(yt.watch_url(vid), download=True)
+        try:
+            info = y.extract_info(yt.watch_url(vid), download=True)
+        except Exception as e:                     # yt-dlp wraps what a hook raises
+            if cancel is not None and cancel.is_set():
+                raise Cancelled() from e
+            raise
         path = y.prepare_filename(info)
     keep = {k: info.get(k) for k in ("title", "channel", "uploader", "artist", "creator", "track", "album",
                                      "release_year", "upload_date", "acodec", "abr", "duration")}
@@ -164,9 +175,10 @@ def tag(path, tags, cover=None, lyrics=None):
     f.save()
 
 
-def save(vid, meta, chapter=None, cfg=None, progress=None):
+def save(vid, meta, chapter=None, cfg=None, progress=None, cancel=None):
     """Download the song (chapter None) or a chapter ({start, end, title, i, n}); returns the saved path.
-    meta: hum's track metadata (title, sub = the channel or artist, album, thumb). progress(stage, pct)."""
+    meta: hum's track metadata (title, sub = the channel or artist, album, thumb, chapters: kept in a saved song).
+    progress(stage, pct); cancel: a threading.Event that stops it (raises Cancelled) until the file is written."""
     if not shutil.which("ffmpeg"):
         raise RuntimeError("downloads need ffmpeg (pkg install ffmpeg, or your distro's ffmpeg)")
     idx = load_index(cfg)
@@ -175,8 +187,12 @@ def save(vid, meta, chapter=None, cfg=None, progress=None):
     if idx.get(k) and os.path.exists(os.path.join(dest_dir, idx[k])):   # already there: no download at all
         return os.path.join(dest_dir, idx[k])
     say = progress or (lambda *_: None)
+    if cancel is not None and cancel.is_set():   # called off while it waited its turn
+        raise Cancelled()
     say("fetching", 0)
-    src, info = source(vid, lambda p: say("fetching", p))
+    src, info = source(vid, lambda p: say("fetching", p), cancel)
+    if cancel is not None and cancel.is_set():
+        raise Cancelled()
     say("saving", 100)
     channel = meta.get("sub") or info.get("channel") or info.get("uploader") or ""
     video = meta.get("title") or info.get("title") or vid
@@ -204,6 +220,10 @@ def save(vid, meta, chapter=None, cfg=None, progress=None):
         if meta.get("album") or info.get("album"):
             tags["album"] = meta.get("album") or info.get("album")
         url = yt.watch_url(vid)
+        for n, c in enumerate(meta.get("chapters") or [], 1):   # a mix keeps its chapters (players and hum read them)
+            t = c["start"]
+            tags[f"CHAPTER{n:03d}"] = f"{int(t // 3600):02d}:{int(t // 60 % 60):02d}:{t % 60:06.3f}"
+            tags[f"CHAPTER{n:03d}NAME"] = c["title"]
         look = (tags["title"], artist, info.get("duration") or meta.get("duration"), vid)
     if year:
         tags["date"] = year
@@ -315,6 +335,13 @@ def saved(vid, chapter=None, cfg=None):
         _indexed = (_mtime(_index_file()), idx)
     f = _indexed[1].get(key(vid, chapter))
     return bool(f) and f in present(cfg)
+
+
+def offline(cfg=None):
+    """{video id: path} of whole videos saved here, for mpv to play instead of the stream."""
+    d = target_dir(cfg)
+    names = present(cfg)
+    return {k: os.path.join(d, f) for k, f in load_index(cfg).items() if "@" not in k and f in names}
 
 
 def where(path):

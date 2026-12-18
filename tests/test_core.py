@@ -183,7 +183,7 @@ def test_download_index_names_and_no_refetch(tmp_path, monkeypatch):
     subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "sine=d=4", "-c:a", "libopus", str(src)], check=True)
     calls = []
 
-    def source(vid, progress=None):
+    def source(vid, progress=None, cancel=None):
         calls.append(vid)
         return str(src), {"acodec": "opus", "duration": 4}
     monkeypatch.setattr(d, "source", source)
@@ -202,3 +202,20 @@ def test_download_index_names_and_no_refetch(tmp_path, monkeypatch):
     assert d.save("AAAAAAAAAAA", {"title": "Mix A", "sub": "Chan"}, dict(start=0, end=2, title="Intro", i=0, n=2), cfg) == a
     os.remove(d._index_file())                              # an old install: the index is rebuilt from the files' links
     assert d.load_index(cfg) == {"AAAAAAAAAAA@0": "Chan - Intro.opus", "BBBBBBBBBBB@0": "Chan - Intro (2).opus"}
+
+
+def test_download_cancel_and_offline_map(tmp_path, monkeypatch):
+    import threading
+    for var in ("XDG_CACHE_HOME", "XDG_STATE_HOME"):
+        monkeypatch.setenv(var, str(tmp_path / var))
+    from hum import download as d
+    monkeypatch.setattr(d.shutil, "which", lambda name: "/bin/" + name)
+    stop = threading.Event()
+    stop.set()                                              # called off while it waited its turn: nothing fetched
+    monkeypatch.setattr(d, "source", lambda *a: pytest.fail("fetched a cancelled download"))
+    with pytest.raises(d.Cancelled):
+        d.save("AAAAAAAAAAA", {"title": "T"}, None, {"download_dir": str(tmp_path)}, cancel=stop)
+    (tmp_path / "Chan - Song.opus").write_bytes(b"")
+    (tmp_path / "Chan - Bit.opus").write_bytes(b"")
+    d.save_index({"AAAAAAAAAAA": "Chan - Song.opus", "BBBBBBBBBBB@60": "Chan - Bit.opus", "CCCCCCCCCCC": "gone.opus"})
+    assert d.offline({"download_dir": str(tmp_path)}) == {"AAAAAAAAAAA": str(tmp_path / "Chan - Song.opus")}

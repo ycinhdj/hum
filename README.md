@@ -28,8 +28,10 @@ YouTube music in your terminal. Made on Termux, and it runs on any Linux box wit
   phone's **Music/hum** folder (music apps see it right away). Inside: the cover, the track info (a mix's "Song - Artist" chapter is
   tagged as that song by that artist, track 7/18 of the mix) and the lyrics, synced when there are some. While it
   downloads, a ring fills around its ⤓ on the widget (with the percentage under it), and its ⤓ shows the
-  percentage in the TUI; once saved, ⤓ becomes ✓. A chapter is cut from the whole download, so the next one
-  from the same mix is instant.
+  percentage in the TUI; tap it again to cancel. Once saved, ⤓ becomes ✓. A chapter is cut from the whole
+  download, so the next one from the same mix is instant; a whole mix keeps its chapters.
+- **Offline**: a song you saved plays from Music/hum instead of streaming: it starts at once, costs no data and
+  works with no connection (the TUI's bar says `✓ offline`). Set `offline = false` to always stream.
 - **SponsorBlock**: skips the non-music parts of music videos (intros, talking). The lookup sends only a 4-character
   hash prefix, never the video id.
 - **Keeps playing** when you close it: playback lives in a background mpv. Quit and reopen, or drive it from the shell.
@@ -152,6 +154,7 @@ companion = true       # use the Android companion app when installed
 scope = "music"        # or "video"
 mpv_args = []          # e.g. ["--af=loudnorm"]
 download_dir = ""      # default: Music/hum on the phone, ~/Music/hum elsewhere
+offline = true         # play saved songs from the download folder instead of streaming them
 ```
 
 ## How it works

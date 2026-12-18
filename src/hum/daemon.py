@@ -17,6 +17,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 from . import art, chapters, config, download, mpv, paths, yt
@@ -37,7 +38,9 @@ def mpv_args(sock):
             "--ytdl-raw-options-append=js-runtimes=node",
             "--prefetch-playlist=yes", "--cache=yes", "--demuxer-max-bytes=64MiB",
             f"--volume={saved_volume(c['volume'])}", "--volume-max=130",
-            f"--log-file={paths.state('mpv.log')}", *c["mpv_args"]]
+            f"--log-file={paths.state('mpv.log')}",
+            f"--script={os.path.join(os.path.dirname(__file__), 'assets', 'offline.lua')}",   # saved copies, not streams
+            *c["mpv_args"]]
 
 
 def saved_volume(default):
@@ -114,6 +117,7 @@ class Daemon:
         self.dl_lock = asyncio.Lock()                      # one download at a time
         self.dl_busy = set()
         self.dl_state = None                               # the download under way: {name, stage, pct, queued}
+        self.dl_cancel = {}                                # (vid, i) -> threading.Event: a second tap calls it off
 
     # -------------------------------------------------------------- lifecycle
     async def run(self):
@@ -133,6 +137,7 @@ class Daemon:
         self.c = await mpv.AsyncClient(sock).connect()
         await self.c.command("set_property", "user-data/hum/autoplay", self.cfg["autoplay"])
         await self.c.command("set_property", mpv.META, {})
+        await self.publish_offline()
         await self.restore()
         await self.c.command("set_property", "user-data/hum/ready", True)
         await self.c.observe("path", self.on_path)
@@ -421,7 +426,8 @@ class Daemon:
         d = self.dl_state
         saved = bool(vid) and download.saved(vid, cfg=self.cfg)          # ✓ for what is in Music/hum already
         saved_ch = [i for i, c in enumerate(chs) if download.saved(vid, c, self.cfg)] if vid else []
-        return dict(download=d, saved=saved, saved_ch=saved_ch, dl_label=("⤓ " + (f"{d['pct']}%" if d["stage"] == "fetching" else "saving")
+        sp = await self.c.get("stream-path", "") if vid else ""
+        return dict(download=d, saved=saved, saved_ch=saved_ch, offline=isinstance(sp, str) and sp.startswith("/"), dl_label=("⤓ " + (f"{d['pct']}%" if d["stage"] == "fetching" else "saving")
                                           + (f" +{d['queued']}" if d.get("queued") else "")) if d else "",
                     chapters=chs, chapter=ci, loop_mode=lm, chapter_label=chapters.label(chs, ci),
                     loop_a=await self.c.get("ab-loop-a", "no") if lm == "chapter" else None,
@@ -539,9 +545,13 @@ class Daemon:
             chapter = dict(chs[i], i=i, n=len(chs))
         name = chapter["title"] if chapter else m.get("title") or vid
         key = (vid, chapter["i"] if chapter else -1)
-        if key in self.dl_busy:
-            return await self.tell(f"already downloading {name}", src)
+        if key in self.dl_busy:                            # a second tap on its ⤓ (the ring): call it off
+            self.dl_cancel[key].set()
+            return await self.tell(f"cancelling {name}…", src)
+        if not chapter:
+            m = dict(m, chapters=await self.chapters())    # a saved mix keeps its chapters
         self.dl_busy.add(key)
+        cancel = self.dl_cancel[key] = threading.Event()
         await self.tell(f"downloading {name}…", src)
         loop = asyncio.get_running_loop()
         last = [0.0, -100.0]
@@ -555,16 +565,26 @@ class Daemon:
                                                         pct=int(pct), queued=len(self.dl_busy) - 1))
         try:
             async with self.dl_lock:
-                path = await asyncio.to_thread(download.save, vid, m, chapter, self.cfg, progress)
+                path = await asyncio.to_thread(download.save, vid, m, chapter, self.cfg, progress, cancel)
+        except download.Cancelled:
+            print(f"hum daemon: download cancelled: {name}", flush=True)
+            return await self.tell(f"cancelled {name}", src)
         except Exception as e:
             print(f"hum daemon: download failed: {e}", flush=True)
             why = str(e) if "ffmpeg" in str(e) else name
             return await self.tell(f"download failed: {why}", src, error=True)
         finally:
             self.dl_busy.discard(key)
+            self.dl_cancel.pop(key, None)
             self.set_dl(None)
         print(f"hum daemon: saved {path}", flush=True)
+        await self.publish_offline()
         await self.tell(f"saved {download.where(path)}", src, done=True)
+
+    async def publish_offline(self):
+        """Tell mpv's offline.lua which videos are saved whole, so they play from the file, not the stream."""
+        files = await asyncio.to_thread(download.offline, self.cfg) if self.cfg.get("offline", True) else {}
+        await self.c.command("set_property", "user-data/hum/offline", files)
 
     def set_dl(self, state):
         """Publish the download's progress: user-data/hum/download for the TUI, the state for the widget."""
