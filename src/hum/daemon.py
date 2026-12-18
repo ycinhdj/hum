@@ -121,6 +121,7 @@ class Daemon:
         self.batch = None                                  # the queue download: {k, n, vid, cancel}
         self._lib = (None, [])                             # the saved songs, and what they were read from
         self.last_next = 0.0
+        self.swapping = None                               # the song being reloaded from its saved file
         self.sleep = None                                  # the sleep timer: {"at": monotonic deadline} or {"song": vid}                               # ⏭ twice quickly: past the chapters, the next video
 
     # -------------------------------------------------------------- lifecycle
@@ -190,6 +191,8 @@ class Daemon:
     # -------------------------------------------------------------- events
     def on_path(self, _, path):
         vid = yt.vid_of(path) if path else None
+        if self.swapping and vid in (None, self.swapping):  # the same song, reloaded from its file: not a new track
+            return
         if self.sleep and self.sleep.get("song") and vid and vid != self.sleep["song"]:
             if self.sleep.get("due"):                      # "the end of this song": it played to its end
                 self.sleep = None
@@ -788,11 +791,39 @@ class Daemon:
                 self.set_dl(None)
         print(f"hum daemon: saved {path}", flush=True)
         await self.publish_offline()
+        if not chapter and vid == self.vid:                # it is playing: carry on from the file, same spot
+            self.spawn(self.switch_to_saved(vid))
         if not quiet:
             await self.tell(f"saved {download.where(path)}", src, done=True)
         else:
             self.spawn(self.broadcast())
         return "saved"
+
+    async def switch_to_saved(self, vid):
+        """The song playing was just saved: reload it, so offline.lua opens the file, at the same spot, playing
+        or paused as it was (a short gap). Its chapter loop, the sleep timer and the rest stay as they are."""
+        if not self.cfg.get("offline", True) or vid != self.vid:
+            return
+        sp = await self.c.get("stream-path", "")
+        if isinstance(sp, str) and sp.startswith("/"):
+            return                                         # (already the file)
+        pos = await self.c.get("time-pos", 0) or 0
+        paused = bool(await self.c.get("pause", False))
+        self.swapping = vid
+        try:
+            await self.c.command("set_property", "pause", True)
+            await self.c.command("playlist-play-index", "current")
+            for _ in range(100):                           # the file opens in a moment (no network)
+                await asyncio.sleep(0.1)
+                if await self.c.get("time-pos") is not None and str(await self.c.get("stream-path", "")).startswith("/"):
+                    break
+            await self.c.command("seek", pos, "absolute")
+            await self.c.command("set_property", "pause", paused)
+            print(f"hum daemon: playing the saved copy from {int(pos)}s", flush=True)
+        finally:
+            await asyncio.sleep(0.5)
+            self.swapping = None
+        self.spawn(self.broadcast())
 
     async def publish_offline(self):
         """Tell mpv's offline.lua which videos are saved whole, so they play from the file, not the stream."""
