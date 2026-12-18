@@ -15,6 +15,7 @@ hum next-up QUERY|URL     play after the current track
 hum radio [QUERY|URL]     start a radio (from the current track if no argument)
 hum pause | toggle | next | prev | stop   (next / prev: by chapter in a mix; `next track` for the next video)
 hum seek [+|-]SECONDS     relative seek; plain number = absolute
+hum sleep [MIN|song|off]  pause in MIN minutes (fading out), or at the end of this song
 hum vol [+|-]N            volume
 hum autoplay on|off       radio top-up when the queue runs out
 hum chapters              the chapters of this video (if it has some)
@@ -149,6 +150,13 @@ def main(argv=None):
     elif cmd in ("next", "prev", "previous"):             # the player decides: a chapter, or the track
         c.command("script-message", "hum-skip", "next" if cmd == "next" else "prev",
                   *(["track"] if arg.strip() in ("track", "video") else []))
+    elif cmd == "sleep":                                   # hum sleep 30 | song | off (no argument: cycle)
+        word = arg.strip() or "cycle"
+        if word not in ("cycle", "off", "song", "track") and not word.replace(".", "", 1).isdigit():
+            raise SystemExit("usage: hum sleep [MINUTES|song|off]")
+        c.command("script-message", "hum-sleep", word)
+        print({"off": "sleep timer off", "song": "pausing at the end of this song", "track": "pausing at the end of this song",
+               "cycle": "sleep timer: next step"}.get(word, f"pausing in {word} minutes (fading out)"))
     elif cmd == "fix-audio":
         c.command("ao-reload")
         print("audio output reopened")

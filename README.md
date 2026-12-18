@@ -32,6 +32,8 @@ YouTube music in your terminal. Made on Termux, and it runs on any Linux box wit
   download, so the next one from the same mix is instant; a whole mix keeps its chapters.
 - **⏭ / ⏮ by chapter** in a long mix, everywhere (the widget, the media card, a headset, the TUI, `hum next`): ⏭ twice
   quickly goes on to the next video; while a chapter loops, the loop moves along. `chapter_skip = false` to turn it off.
+- **Sleep timer**: tap the total time on the widget (or `z` in the TUI, `hum sleep 30`) for 15 → 30 → 60 minutes →
+  the end of this song → off. It shows as "⏾ 29m"; a timed stop fades out over 15 s, pauses, and puts the volume back.
 - **Offline**: a song you saved plays from Music/hum instead of streaming: it starts at once, costs no data and
   works with no connection (the TUI's bar says `✓ offline`, the widget shows a small pin by the clock). Save a
   whole album or playlist for the road: queue it, then **SAVE ALL** on the widget's Up next (or `D` › everything
@@ -85,6 +87,7 @@ hum loop chapter | track | off
 hum download                 # save the song to Music/hum (best audio, cover, tags, lyrics)
 hum download chapter [N]     # just this chapter (or chapter N)
 hum download queue           # every song up next (again: stop)
+hum sleep 30                 # pause in 30 minutes, fading out (song: at the end of this one; off)
 hum quit                     # stop the music and the background player
 ```
 
@@ -105,6 +108,7 @@ hum quit                     # stop the music and the background player
 | `r` / `R` | radio from the song / autoplay radio on or off |
 | `c` · `L` · `m` | chapters tab · loop: chapter → track → off · jump to the most replayed part |
 | `D` | download: this song, this chapter, or everything up next |
+| `z` | sleep timer: 15 → 30 → 60 min → the end of this song → off |
 | `7` | saved: what is in Music/hum (`enter` play, `P` play all saved songs offline, `x` twice: delete) |
 | chapters: `enter` `l` `d` | play the chapter · loop it (again to stop) · download it; a tap on its ⟲ or ⤓ does the same |
 | queue: `d` `J` `K` `s` `C` | remove · move down / up · shuffle upcoming · clear |

@@ -178,6 +178,8 @@ class Bar(Widget):
         sp = st.get("stream-path")
         if isinstance(sp, str) and sp.startswith("/") and a.st.get("vid"):
             flags.append("✓ offline")                         # playing the saved copy, not the stream
+        if st.get("sleep"):
+            flags.append(st["sleep"])                         # the sleep timer: ⏾ 29m, ⏾ song
         if loop:
             flags.append("⟲ chapter")
         elif st.get("loop-file") == "inf":
@@ -303,6 +305,7 @@ class HumApp(App):
         Binding("L", "loop", "loop", show=False),
         Binding("D", "download", "download", show=False),
         Binding("m", "most_replayed", "most replayed", show=False),
+        Binding("z", "sleep", "sleep timer", show=False),
         Binding("q", "quit", "quit"),
         Binding("Q", "quit_all", "stop & quit", show=False),
     ]
@@ -365,7 +368,7 @@ class HumApp(App):
             daemon.wake_companion()                        # we are on screen: Android allows the launch
         for p in ("path", "pause", "duration", "volume", "playlist", "playlist-pos", "playlist-count", "media-title",
                   "chapter-list", "chapter", "ab-loop-a", "ab-loop-b", "loop-file", mpv.META, "user-data/hum/autoplay",
-                  "user-data/hum/download", "stream-path"):
+                  "user-data/hum/download", "stream-path", "user-data/hum/sleep"):
             await self.c.observe(p, self.on_prop)
         await self.c.observe("time-pos", self.on_time)
         self.c.on_event(self.on_message)
@@ -384,7 +387,8 @@ class HumApp(App):
             self.meta = value or {}
             self.dirty |= {"bar", "queue", "now"}
             return
-        key = {"user-data/hum/autoplay": "autoplay", "user-data/hum/download": "download"}.get(name, name)
+        key = {"user-data/hum/autoplay": "autoplay", "user-data/hum/download": "download",
+               "user-data/hum/sleep": "sleep"}.get(name, name)
         self.st[key] = value
         if name == "path":
             vid = yt.vid_of(value or "")
@@ -899,6 +903,10 @@ class HumApp(App):
 
     def action_prev(self):
         self.cmd("script-message", "hum-skip", "prev")
+
+    def action_sleep(self):
+        """z: the sleep timer, off → 15 → 30 → 60 min → the end of this song → off."""
+        self.cmd("script-message", "hum-sleep", "cycle")
 
     def action_next_track(self):
         self.cmd("script-message", "hum-skip", "next", "track")

@@ -120,7 +120,8 @@ class Daemon:
         self.dl_cancel = {}                                # (vid, i) -> threading.Event: a second tap calls it off
         self.batch = None                                  # the queue download: {k, n, vid, cancel}
         self._lib = (None, [])                             # the saved songs, and what they were read from
-        self.last_next = 0.0                               # ⏭ twice quickly: past the chapters, the next video
+        self.last_next = 0.0
+        self.sleep = None                                  # the sleep timer: {"at": monotonic deadline} or {"song": vid}                               # ⏭ twice quickly: past the chapters, the next video
 
     # -------------------------------------------------------------- lifecycle
     async def run(self):
@@ -161,6 +162,7 @@ class Daemon:
         await self.c.observe("duration", self.on_duration)
         self.c.on_event(lambda ev: ev.get("event") == "playback-restart" and self.spawn(self.broadcast()))
         self.c.on_event(self.on_message)
+        self.c.on_event(self.on_end_file)
         await self.start_companion()
         print(f"hum daemon: mpv pid {proc.pid}, socket {sock}", flush=True)
         await asyncio.wait([asyncio.create_task(proc.wait()), asyncio.create_task(self.c.closed.wait())],
@@ -188,6 +190,14 @@ class Daemon:
     # -------------------------------------------------------------- events
     def on_path(self, _, path):
         vid = yt.vid_of(path) if path else None
+        if self.sleep and self.sleep.get("song") and vid and vid != self.sleep["song"]:
+            if self.sleep.get("due"):                      # "the end of this song": it played to its end
+                self.sleep = None
+                self.spawn(self.c.command("set_property", "pause", True))
+                print("hum daemon: sleep timer: stopped at the end of the song", flush=True)
+                self.spawn(self.sleep_changed())
+            else:                                          # skipped by hand: the timer is about the new one
+                self.sleep["song"] = vid
         if vid != self.vid:                               # a chapter loop belongs to its video: never trap the next one
             for cmd in chapters.set_mode("off")[:3]:
                 self.spawn(self.c.command(*cmd))
@@ -343,6 +353,67 @@ class Daemon:
         else:
             await self.c.command("playlist-prev", "force")
 
+    SLEEP_STEPS = ["15", "30", "60", "song", "off"]
+
+    async def set_sleep(self, arg):
+        """off | song (stop when this song ends) | minutes (fade out, then pause) | cycle (off→15→30→60→song→off)."""
+        if arg == "cycle":
+            cur = self.sleep_key()
+            arg = self.SLEEP_STEPS[(self.SLEEP_STEPS.index(cur) + 1) % len(self.SLEEP_STEPS)] if cur in self.SLEEP_STEPS else "15"
+        if arg == "off":
+            self.sleep = None
+        elif arg in ("song", "track"):
+            self.sleep = dict(song=self.vid) if self.vid else None
+        else:
+            try:
+                mins = float(arg)
+            except ValueError:
+                return
+            self.sleep = dict(at=time.monotonic() + mins * 60, mins=int(mins)) if mins > 0 else None
+            if self.sleep:
+                self.spawn(self.sleep_watch(self.sleep))
+        self.spawn(self.sleep_changed())
+
+    async def sleep_changed(self):
+        """The timer's label for the TUI (user-data/hum/sleep) and the widget (the state)."""
+        await self.c.command("set_property", "user-data/hum/sleep", self.sleep_label())
+        await self.broadcast()
+
+    def sleep_key(self):
+        """Where the timer is in the cycle: off, song, or the minutes it was set to."""
+        if not self.sleep:
+            return "off"
+        return "song" if self.sleep.get("song") else str(self.sleep.get("mins"))
+
+    def sleep_label(self):
+        """'⏾ 29m', '⏾ song', or '' (no timer)."""
+        if not self.sleep:
+            return ""
+        if self.sleep.get("song"):
+            return "⏾ song"
+        return f"⏾ {max(1, int((self.sleep['at'] - time.monotonic() + 59) // 60))}m"
+
+    async def sleep_watch(self, mine):
+        """A timed stop: wait, fade out over 15 s, pause, put the volume back. Gone if the timer changed."""
+        while self.sleep is mine and time.monotonic() < mine["at"] - 15:
+            await asyncio.sleep(min(30, max(1, mine["at"] - 15 - time.monotonic())))
+            if self.sleep is mine:
+                self.spawn(self.sleep_changed())            # the minutes left, on the widget and the TUI
+        if self.sleep is not mine:
+            return
+        vol = await self.c.get("volume", 50) or 50
+        for k in range(15, 0, -1):
+            if self.sleep is not mine:
+                await self.c.command("set_property", "volume", vol)
+                return
+            await self.c.command("set_property", "volume", vol * k / 15)
+            await asyncio.sleep(1)
+        await self.c.command("set_property", "pause", True)
+        await self.c.command("set_property", "volume", vol)
+        self.sleep = None
+        print("hum daemon: sleep timer: paused", flush=True)
+        self.spawn(self.sleep_changed())
+
     def saved_songs(self):
         """The whole songs in Music/hum, newest first (the widget's SAVED list); re-read only when something changed."""
         key = (download._mtime(download._index_file()), download._mtime(download.target_dir(self.cfg)))
@@ -481,7 +552,7 @@ class Daemon:
         saved_ch = [i for i, c in enumerate(chs) if download.saved(vid, c, self.cfg)] if vid else []
         sp = await self.c.get("stream-path", "") if vid else ""
         lib = await asyncio.to_thread(self.saved_songs)
-        return dict(download=d, saved=saved, saved_ch=saved_ch,
+        return dict(download=d, saved=saved, saved_ch=saved_ch, sleep=self.sleep_label(),
                     library=[dict(i=k, vid=e["vid"], title=e["title"], artist=e["artist"], duration=e["duration"])
                              for k, e in enumerate(lib[:60])], offline=isinstance(sp, str) and sp.startswith("/"), dl_label=("⤓ " + (f"{d['pct']}%" if d["stage"] == "fetching" else "saving")
                                           + (f" {d['batch'][0]}/{d['batch'][1]}" if d.get("batch") else "")
@@ -567,6 +638,8 @@ class Daemon:
             on = lm == "chapter" and ci == msg["i"]
             for c in chapters.set_mode("off" if on else "chapter", chs, msg["i"]) + ([] if on else chapters.jump(chs, msg["i"])):
                 await self.c.command(*c)
+        elif cmd == "sleep":                               # a tap on the widget's total time: cycle the sleep timer
+            await self.set_sleep(str(msg.get("arg") or "cycle"))
         elif cmd == "play-saved" and isinstance(msg.get("i"), int):   # a tap on the widget's SAVED list
             await self.play_saved(msg["i"])
         elif cmd == "play-index" and isinstance(msg.get("i"), int):   # a tap on the widget's queue
@@ -579,6 +652,10 @@ class Daemon:
             await self.c.command("seek", msg["t"], "absolute")
 
     # -------------------------------------------------------------- downloads
+    def on_end_file(self, ev):
+        if ev.get("event") == "end-file" and ev.get("reason") == "eof" and self.sleep and self.sleep.get("song"):
+            self.sleep["due"] = True
+
     def on_message(self, ev):
         """`script-message hum-download song|chapter [i]` from the TUI or the CLI."""
         a = (ev.get("args") or []) if ev.get("event") == "client-message" else []
@@ -586,6 +663,8 @@ class Daemon:
             self.spawn(self.radio_fill(a[1]))
         if a and a[0] == "hum-skip" and len(a) > 1:      # the TUI's . and , (the CLI's next / prev)
             self.spawn(self.skip(1 if a[1] == "next" else -1, by_chapter=a[2:3] != ["track"]))
+        if a and a[0] == "hum-sleep":                      # the TUI's z (cycle), the CLI's hum sleep MIN|song|off
+            self.spawn(self.set_sleep(a[1] if len(a) > 1 else "cycle"))
         if a and a[0] == "hum-saved":                      # `hum download` saved one by itself: offline knows it now
             self.spawn(self.publish_offline())
             self.spawn(self.broadcast())
