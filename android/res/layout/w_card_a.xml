@@ -25,6 +25,7 @@
         </LinearLayout>
         <!-- elapsed (ticks by itself) | playback bar | total -->
         <LinearLayout android:layout_width="match_parent" android:layout_height="20dp" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginStart="0dp" android:layout_marginEnd="0dp" android:layout_marginTop="12dp">
+            <ImageView android:id="@+id/offline" android:layout_width="13dp" android:layout_height="13dp" android:layout_marginEnd="6dp" android:src="@drawable/w_offline" android:contentDescription="Playing the saved copy" android:visibility="gone" />
             <Chronometer android:id="@+id/elapsed" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#D9FFFFFF" android:textSize="11sp" android:fontFeatureSettings="tnum" />
             <ProgressBar android:id="@+id/progress" style="@android:style/Widget.ProgressBar.Horizontal" android:layout_width="0dp" android:layout_weight="1" android:layout_height="3dp" android:layout_marginStart="8dp" android:layout_marginEnd="8dp" android:max="1000" android:progress="350" android:progressDrawable="@drawable/w_progress" />
             <TextView android:id="@+id/total" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#A6FFFFFF" android:textSize="11sp" android:fontFeatureSettings="tnum" />

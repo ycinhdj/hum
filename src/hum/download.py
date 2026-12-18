@@ -97,6 +97,8 @@ def source(vid, progress=None, cancel=None):
     keep = {k: info.get(k) for k in ("title", "channel", "uploader", "artist", "creator", "track", "album",
                                      "release_year", "upload_date", "acodec", "abr", "duration")}
     keep["file"] = os.path.basename(path)          # the one this info describes
+    keep["chapters"] = [dict(start=c.get("start_time") or 0, end=c.get("end_time") or 0, title=c.get("title") or "")
+                        for c in info.get("chapters") or []]
     with open(info_f, "w") as fh:
         json.dump(keep, fh)
     prune()
@@ -223,7 +225,7 @@ def save(vid, meta, chapter=None, cfg=None, progress=None, cancel=None):
         if meta.get("album") or info.get("album"):
             tags["album"] = meta.get("album") or info.get("album")
         url = yt.watch_url(vid)
-        for n, c in enumerate(meta.get("chapters") or [], 1):   # a mix keeps its chapters (players and hum read them)
+        for n, c in enumerate(meta.get("chapters") or info.get("chapters") or [], 1):   # a mix keeps its chapters (players and hum read them)
             t = c["start"]
             tags[f"CHAPTER{n:03d}"] = f"{int(t // 3600):02d}:{int(t // 60 % 60):02d}:{t % 60:06.3f}"
             tags[f"CHAPTER{n:03d}NAME"] = c["title"]

@@ -118,6 +118,7 @@ class Daemon:
         self.dl_busy = set()
         self.dl_state = None                               # the download under way: {name, stage, pct, queued}
         self.dl_cancel = {}                                # (vid, i) -> threading.Event: a second tap calls it off
+        self.batch = None                                  # the queue download: {k, n, vid, cancel}
 
     # -------------------------------------------------------------- lifecycle
     async def run(self):
@@ -428,7 +429,9 @@ class Daemon:
         saved_ch = [i for i, c in enumerate(chs) if download.saved(vid, c, self.cfg)] if vid else []
         sp = await self.c.get("stream-path", "") if vid else ""
         return dict(download=d, saved=saved, saved_ch=saved_ch, offline=isinstance(sp, str) and sp.startswith("/"), dl_label=("⤓ " + (f"{d['pct']}%" if d["stage"] == "fetching" else "saving")
+                                          + (f" {d['batch'][0]}/{d['batch'][1]}" if d.get("batch") else "")
                                           + (f" +{d['queued']}" if d.get("queued") else "")) if d else "",
+                    batch=[self.batch["k"], self.batch["n"]] if self.batch else None,
                     chapters=chs, chapter=ci, loop_mode=lm, chapter_label=chapters.label(chs, ci),
                     loop_a=await self.c.get("ab-loop-a", "no") if lm == "chapter" else None,
                     loop_b=await self.c.get("ab-loop-b", "no") if lm == "chapter" else None,
@@ -516,7 +519,7 @@ class Daemon:
             await self.c.command("playlist-play-index", msg["i"])
             await self.c.command("set_property", "pause", False)
         elif cmd == "download":                            # the widget's ⤓: the song, or a chapter (i)
-            self.spawn(self.download("chapter" if msg.get("kind") == "chapter" else "song",
+            self.spawn(self.download(msg["kind"] if msg.get("kind") in ("chapter", "queue") else "song",
                                      msg["i"] if isinstance(msg.get("i"), int) else None, "phone"))
         elif cmd == "seek" and isinstance(msg.get("t"), (int, float)):
             await self.c.command("seek", msg["t"], "absolute")
@@ -532,9 +535,46 @@ class Daemon:
             i = a[2] if len(a) > 2 else ""
             self.spawn(self.download(a[1] if len(a) > 1 else "song", int(i) if i.lstrip("-").isdigit() else None, "tui"))
 
-    async def download(self, kind, i=None, src="tui"):
-        """Save the song, or chapter i (default: the one playing), to Music/hum; say how it went where it was asked."""
-        vid = self.vid
+    async def download_queue(self, src="tui"):
+        """Save every song of the queue not saved yet, one after the other ("3/12"); asked again: stop it."""
+        if self.batch:
+            self.batch["cancel"] = True
+            ev = self.dl_cancel.get((self.batch.get("vid"), -1))
+            if ev:
+                ev.set()
+            return await self.tell("stopping the queue download…", src)
+        vids = []
+        for e in await self.c.get("playlist", []) or []:
+            v = yt.vid_of(e.get("filename", ""))
+            if v and v not in vids:
+                vids.append(v)
+        todo = [v for v in vids if not download.saved(v, cfg=self.cfg)]
+        if not todo:
+            return await self.tell("the whole queue is saved already", src, done=True)
+        self.batch = dict(k=0, n=len(todo), cancel=False, vid=None)
+        await self.tell(f"downloading {len(todo)} song{'s' * (len(todo) > 1)} of the queue…", src)
+        got = failed = 0
+        try:
+            for k, v in enumerate(todo):
+                if self.batch["cancel"]:
+                    break
+                self.batch.update(k=k + 1, vid=v)
+                res = await self.download("song", src=src, vid=v, quiet=True)
+                got += res == "saved"
+                failed += res == "failed"
+        finally:
+            stopped = self.batch["cancel"]
+            self.batch = None
+            self.set_dl(None)
+        await self.tell(f"queue: saved {got} of {len(todo)}" + (f", {failed} failed" if failed else "")
+                        + (" (stopped)" if stopped else ""), src, error=bool(failed) and not got, done=True)
+
+    async def download(self, kind, i=None, src="tui", vid=None, quiet=False):
+        """Save the song, or chapter i (default: the one playing), to Music/hum; say how it went where it was asked.
+        vid: another song of the queue (the queue download, quiet: it speaks for all). "saved", "cancelled", "failed"."""
+        if kind == "queue":
+            return await self.download_queue(src)
+        vid = vid or self.vid
         if not vid:
             return await self.tell("nothing playing to download", src, error=True)
         m = await self.meta(vid)
@@ -547,8 +587,8 @@ class Daemon:
                 return await self.tell("no chapter to download", src, error=True)
             chapter = dict(chs[i], i=i, n=len(chs))
         name = chapter["title"] if chapter else m.get("title") or vid
-        if not chapter:
-            m = dict(m, chapters=await self.chapters())    # a saved mix keeps its chapters
+        if not chapter and vid == self.vid:
+            m = dict(m, chapters=await self.chapters())    # a saved mix keeps its chapters (else: YouTube's info has them)
         key = (vid, chapter["i"] if chapter else -1)       # (no await from here to the add: two quick taps race)
         if key in self.dl_busy:                            # a second tap on its ⤓ (the ring): call it off
             d = self.dl_state
@@ -558,7 +598,8 @@ class Daemon:
             return await self.tell(f"cancelling {name}…", src)
         self.dl_busy.add(key)
         cancel = self.dl_cancel[key] = threading.Event()
-        await self.tell(f"downloading {name}…", src)
+        if not quiet:
+            await self.tell(f"downloading {name}…", src)
         loop = asyncio.get_running_loop()
         last = [0.0, -100.0]
 
@@ -567,25 +608,38 @@ class Daemon:
             if stage == "fetching" and pct - last[1] < 4 and now - last[0] < 3:
                 return
             last[:] = [now, pct]
+            b = self.batch if quiet else None
             loop.call_soon_threadsafe(self.set_dl, dict(name=name, vid=vid, i=chapter["i"] if chapter else -1, stage=stage,
-                                                        pct=int(pct), queued=len(self.dl_busy) - 1))
+                                                        pct=int(pct), queued=len(self.dl_busy) - 1,
+                                                        batch=[b["k"], b["n"]] if b else None))
         try:
             async with self.dl_lock:
                 path = await asyncio.to_thread(download.save, vid, m, chapter, self.cfg, progress, cancel)
         except download.Cancelled:
             print(f"hum daemon: download cancelled: {name}", flush=True)
-            return await self.tell(f"cancelled {name}", src)
+            if not quiet:
+                await self.tell(f"cancelled {name}", src)
+            return "cancelled"
         except Exception as e:
             print(f"hum daemon: download failed: {e}", flush=True)
             why = str(e) if "ffmpeg" in str(e) else name
-            return await self.tell(f"download failed: {why}", src, error=True)
+            if not quiet or "ffmpeg" in str(e):
+                await self.tell(f"download failed: {why}", src, error=True)
+            if "ffmpeg" in str(e) and self.batch:
+                self.batch["cancel"] = True                # no point trying the rest
+            return "failed"
         finally:
             self.dl_busy.discard(key)
             self.dl_cancel.pop(key, None)
-            self.set_dl(None)
+            if not quiet:
+                self.set_dl(None)
         print(f"hum daemon: saved {path}", flush=True)
         await self.publish_offline()
-        await self.tell(f"saved {download.where(path)}", src, done=True)
+        if not quiet:
+            await self.tell(f"saved {download.where(path)}", src, done=True)
+        else:
+            self.spawn(self.broadcast())
+        return "saved"
 
     async def publish_offline(self):
         """Tell mpv's offline.lua which videos are saved whole, so they play from the file, not the stream."""

@@ -168,6 +168,8 @@ public class HumService extends Service {
             if (i >= 0 && i < chapterCount) send("{\"cmd\":\"chapter\",\"i\":" + i + "}");
         } else if ("chapter-loop".equals(a) && chapterNow >= 0) {
             send("{\"cmd\":\"loop-chapter\",\"i\":" + chapterNow + "}");
+        } else if ("queue-download".equals(a)) {                                                 // ⤓ ALL (again: stop)
+            send("{\"cmd\":\"download\",\"kind\":\"queue\"}");
         } else if ("download".equals(a)) {                                                       // the widget's ⤓: the song
             send("{\"cmd\":\"download\",\"kind\":\"song\"}");
         } else if ("chapter-download".equals(a) && (intent.getIntExtra("i", -1) >= 0 || chapterNow >= 0)) {
@@ -455,7 +457,7 @@ public class HumService extends Service {
         clockPos = pos;
         JSONArray q = j.optJSONArray("queue");
         StringBuilder sig = new StringBuilder(forVid).append(j.optBoolean("playing")).append(j.optBoolean("autoplay")).append(Widget.loopMode(j)).append(j.optInt("index")).append(j.optInt("count"))
-                .append('⤓').append(j.optString("dl_label")).append(j.optBoolean("saved")).append(j.optJSONArray("saved_ch")).append('§').append(j.optInt("chapter", -1)).append('/').append(j.optJSONArray("chapters") == null ? 0 : j.optJSONArray("chapters").length());
+                .append('⤓').append(j.optString("dl_label")).append(j.optBoolean("saved")).append(j.optJSONArray("saved_ch")).append(j.optBoolean("offline")).append(j.optJSONArray("batch")).append('§').append(j.optInt("chapter", -1)).append('/').append(j.optJSONArray("chapters") == null ? 0 : j.optJSONArray("chapters").length());
         if (q != null) for (int k = 0; k < q.length(); k++) sig.append(q.optJSONObject(k).optString("vid"));
         boolean changed = !sig.toString().equals(widgetSig) || jumped;
         boolean newTrack = !widgetSig.startsWith(forVid) || widgetSig.isEmpty();

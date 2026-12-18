@@ -48,6 +48,7 @@
         </LinearLayout>
         <!-- elapsed (ticks by itself) | playback bar | total -->
         <LinearLayout android:layout_width="match_parent" android:layout_height="20dp" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginStart="14dp" android:layout_marginEnd="14dp" android:layout_marginTop="10dp">
+            <ImageView android:id="@+id/offline" android:layout_width="13dp" android:layout_height="13dp" android:layout_marginEnd="6dp" android:src="@drawable/w_offline" android:contentDescription="Playing the saved copy" android:visibility="gone" />
             <Chronometer android:id="@+id/elapsed" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#D9FFFFFF" android:textSize="11sp" android:fontFeatureSettings="tnum" />
             <ProgressBar android:id="@+id/progress" style="@android:style/Widget.ProgressBar.Horizontal" android:layout_width="0dp" android:layout_weight="1" android:layout_height="3dp" android:layout_marginStart="8dp" android:layout_marginEnd="8dp" android:max="1000" android:progress="350" android:progressDrawable="@drawable/w_progress" />
             <TextView android:id="@+id/total" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#A6FFFFFF" android:textSize="11sp" android:fontFeatureSettings="tnum" />
@@ -56,6 +57,7 @@
             <TextView android:id="@+id/tab_queue" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="UP NEXT" android:textColor="#99FFFFFF" android:textSize="11sp" android:letterSpacing="0.12" android:fontFamily="sans-serif-medium" />
             <TextView android:id="@+id/tab_chapters" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="16dp" android:text="CHAPTERS" android:textColor="#80FFFFFF" android:textSize="11sp" android:letterSpacing="0.12" android:fontFamily="sans-serif-medium" android:visibility="gone" />
             <FrameLayout android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+            <TextView android:id="@+id/q_dl" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginEnd="14dp" android:paddingStart="8dp" android:paddingEnd="2dp" android:text="⤓ ALL" android:textColor="#99FFFFFF" android:textSize="11sp" android:letterSpacing="0.08" android:fontFamily="sans-serif-medium" android:fontFeatureSettings="tnum" android:contentDescription="Download the whole queue" android:visibility="gone" />
             <TextView android:id="@+id/label" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="7 / 17" android:textColor="#99FFFFFF" android:textSize="11sp" android:fontFeatureSettings="tnum" />
         </LinearLayout>
         <ListView android:id="@+id/queue" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:divider="@null" android:scrollbars="none" android:paddingBottom="8dp" android:clipToPadding="false" android:requiresFadingEdge="vertical" android:fadingEdgeLength="28dp" />

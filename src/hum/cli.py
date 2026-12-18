@@ -21,6 +21,7 @@ hum chapters              the chapters of this video (if it has some)
 hum chapter N|next|prev   play chapter N (from 1), or the next / previous one
 hum loop [off|chapter|track]   repeat this chapter or the track; no argument = cycle
 hum download [chapter [N]]     save the song (or this chapter, or chapter N) to Music/hum
+hum download queue             save every song of the queue (again: stop)
 hum status [--json]       what is playing
 hum queue                 the queue
 hum fix-audio             reopen the audio output (if Android went silent)
@@ -171,6 +172,9 @@ def main(argv=None):
         on = {"on": True, "off": False}.get(arg, not c.get("user-data/hum/autoplay"))
         c.command("set_property", "user-data/hum/autoplay", on)
         print("autoplay", "on" if on else "off")
+    elif cmd == "download" and arg.split()[:1] == ["queue"]:
+        c.command("script-message", "hum-download", "queue")   # the player does it: the widget and the TUI show it
+        print("the player is downloading the queue (the TUI and the widget show it; run this again to stop it)")
     elif cmd == "download":
         from . import download
         vid = yt.vid_of(c.get("path") or "")
@@ -187,7 +191,7 @@ def main(argv=None):
                 raise SystemExit("hum: no such chapter" if chs else "hum: no chapters in this video")
             chapter = dict(chs[i], i=i, n=len(chs))
         elif words:
-            raise SystemExit("usage: hum download [chapter [N]]")
+            raise SystemExit("usage: hum download [chapter [N] | queue]")
         else:                                              # the whole video: a mix keeps its chapters
             meta["chapters"] = chapters.parse(c.get("chapter-list"), c.get("duration"))
         print(f"downloading {chapter['title'] if chapter else meta['title']}…", flush=True)

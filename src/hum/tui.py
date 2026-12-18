@@ -235,22 +235,21 @@ class ChapterList(OptionList):
 
 
 class Download(ModalScreen):
-    """⤓ on a video with chapters: this chapter, or the whole video?"""
+    """⤓: this chapter, this song (the whole video), or the whole queue? choices: [(kind, label, detail)]"""
     BINDINGS = [Binding("escape,q", "dismiss", "close")]
 
-    def __init__(self, chapter, video):
+    def __init__(self, choices):
         super().__init__()
-        self.chapter, self.video = chapter, video
+        self.choices = choices
 
     def compose(self):
-        ol = OptionList(Option(Text.assemble(("⤓ this chapter  ", "bold"), (self.chapter, "grey62"))),
-                        Option(Text.assemble(("⤓ the whole video  ", "bold"), (self.video, "grey62"))))
+        ol = OptionList(*[Option(Text.assemble((label + "  ", "bold"), (detail, "grey62"))) for _, label, detail in self.choices])
         ol.border_title = "download to Music/hum"
         yield ol
 
     @on(OptionList.OptionSelected)
     def pick(self, ev):
-        self.dismiss("chapter" if ev.option_index == 0 else "song")
+        self.dismiss(self.choices[ev.option_index][0])
 
 
 class HumApp(App):
@@ -893,7 +892,8 @@ class HumApp(App):
         d = self.st.get("download")
         if not isinstance(d, dict):
             return ""
-        return "⤓ " + (f"{d.get('pct', 0)}%" if d.get("stage") == "fetching" else "saving") + (f" +{d['queued']}" if d.get("queued") else "")
+        return ("⤓ " + (f"{d.get('pct', 0)}%" if d.get("stage") == "fetching" else "saving")
+                + (f" {d['batch'][0]}/{d['batch'][1]}" if d.get("batch") else "") + (f" +{d['queued']}" if d.get("queued") else ""))
 
     def song_saved(self):
         """Is the song playing in Music/hum already? (the now view's ⤓ turns into ✓)"""
@@ -908,15 +908,25 @@ class HumApp(App):
     def action_download(self):
         chs = self.chapter_list()
         cur = self.st.get("chapter")
-        if not chs or not isinstance(cur, int) or not 0 <= cur < len(chs):
+        title = (self.meta.get(self.st.get("vid")) or {}).get("title") or self.st.get("media-title") or ""
+        choices = []
+        if chs and isinstance(cur, int) and 0 <= cur < len(chs):
+            choices.append(("chapter", "⤓ this chapter", f"{cur + 1}. {chapters.clean(chs[cur]['title'])}"))
+        choices.append(("song", "⤓ the whole video" if choices else "⤓ this song", title))
+        n = len({yt.vid_of(e.get("filename", "")) for e in self.st.get("playlist") or []} - {None, ""})
+        d = self.st.get("download")
+        if isinstance(d, dict) and d.get("batch"):
+            choices.append(("queue", "■ stop the queue download", f"at {d['batch'][0]} of {d['batch'][1]}"))
+        elif n > 1:
+            choices.append(("queue", "⤓ the whole queue", f"{n} songs, the saved ones skipped"))
+        if len(choices) == 1:
             self.download("song")
             return
-        title = (self.meta.get(self.st.get("vid")) or {}).get("title") or self.st.get("media-title") or ""
         def done(kind):
             self.refocus()                                 # Textual would focus the hidden search box
             if kind:
                 self.download(kind, cur if kind == "chapter" else None)
-        self.push_screen(Download(f"{cur + 1}. {chs[cur]['title']}", title), done)
+        self.push_screen(Download(choices), done)
 
     def refocus(self):
         """Give the view's own list the keys again (none on now / lyrics)."""
