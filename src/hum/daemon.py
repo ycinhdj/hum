@@ -119,6 +119,7 @@ class Daemon:
         self.dl_state = None                               # the download under way: {name, stage, pct, queued}
         self.dl_cancel = {}                                # (vid, i) -> threading.Event: a second tap calls it off
         self.batch = None                                  # the queue download: {k, n, vid, cancel}
+        self.last_next = 0.0                               # ⏭ twice quickly: past the chapters, the next video
 
     # -------------------------------------------------------------- lifecycle
     async def run(self):
@@ -321,6 +322,26 @@ class Daemon:
             await mpv.aenqueue(self.c, fresh, "append")
             await self.c.command("show-text", f"radio: +{len(fresh)}")
 
+    async def skip(self, d, by_chapter=True):
+        """⏭ / ⏮ from anywhere. In a video with chapters they go chapter by chapter (a chapter loop moves along);
+        ⏭ again within 2 s leaves for the next video. ⏮: this track's start, or the one before in its first 5 s."""
+        now = time.monotonic()
+        again = d > 0 and now - self.last_next < 2
+        self.last_next = now if d > 0 else 0.0
+        if by_chapter and not again and self.cfg.get("chapter_skip", True):
+            chs, ci, lm = await self.loop_info()
+            j = chapters.skip(chs, ci, await self.c.get("time-pos", 0), d)
+            if j is not None:
+                for c in (chapters.set_mode("chapter", chs, j) if lm == "chapter" else []) + chapters.jump(chs, j):
+                    await self.c.command(*c)
+                return
+        if d > 0:
+            await self.c.command("playlist-next", "force")
+        elif (await self.c.get("time-pos", 0) or 0) > 5:
+            await self.c.command("seek", 0, "absolute")
+        else:
+            await self.c.command("playlist-prev", "force")
+
     async def radio_fill(self, vid):
         """After a song picked on its own (search, history…): queue its radio behind it, once."""
         self.radio_done.add(vid)                           # (autoplay must not add the same radio again)
@@ -511,12 +532,9 @@ class Daemon:
         elif cmd == "toggle":
             await self.c.command("cycle", "pause")
         elif cmd == "next":
-            await self.c.command("playlist-next", "force")
+            await self.skip(1)
         elif cmd == "prev":
-            if (await self.c.get("time-pos", 0) or 0) > 5:
-                await self.c.command("seek", 0, "absolute")
-            else:
-                await self.c.command("playlist-prev", "force")
+            await self.skip(-1)
         elif cmd == "autoplay":                            # the widget's ∞ (as in the TUI)
             await self.c.command("set_property", "user-data/hum/autoplay", not await self.c.get("user-data/hum/autoplay", False))
         elif cmd == "loop":                                # ⟲: off -> this chapter -> the track -> off
@@ -546,6 +564,8 @@ class Daemon:
         a = (ev.get("args") or []) if ev.get("event") == "client-message" else []
         if a and a[0] == "hum-radio" and len(a) > 1:    # a song played on its own: its radio becomes the queue
             self.spawn(self.radio_fill(a[1]))
+        if a and a[0] == "hum-skip" and len(a) > 1:      # the TUI's . and , (the CLI's next / prev)
+            self.spawn(self.skip(1 if a[1] == "next" else -1, by_chapter=a[2:3] != ["track"]))
         if a and a[0] == "hum-saved":                      # `hum download` saved one by itself: offline knows it now
             self.spawn(self.publish_offline())
             self.spawn(self.broadcast())

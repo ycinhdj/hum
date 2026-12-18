@@ -13,7 +13,7 @@ hum play [QUERY|URL]      play now, as a new queue: a song with its radio, a pla
 hum add QUERY|URL         add to the end of the queue
 hum next-up QUERY|URL     play after the current track
 hum radio [QUERY|URL]     start a radio (from the current track if no argument)
-hum pause | toggle | next | prev | stop
+hum pause | toggle | next | prev | stop   (next / prev: by chapter in a mix; `next track` for the next video)
 hum seek [+|-]SECONDS     relative seek; plain number = absolute
 hum vol [+|-]N            volume
 hum autoplay on|off       radio top-up when the queue runs out
@@ -146,13 +146,9 @@ def main(argv=None):
         c.command("set_property", "pause", True)
     elif cmd == "toggle":
         c.command("cycle", "pause")
-    elif cmd == "next":
-        c.command("playlist-next", "force")
-    elif cmd in ("prev", "previous"):
-        if (c.get("time-pos") or 0) > 5:
-            c.command("seek", 0, "absolute")
-        else:
-            c.command("playlist-prev", "force")
+    elif cmd in ("next", "prev", "previous"):             # the player decides: a chapter, or the track
+        c.command("script-message", "hum-skip", "next" if cmd == "next" else "prev",
+                  *(["track"] if arg.strip() in ("track", "video") else []))
     elif cmd == "fix-audio":
         c.command("ao-reload")
         print("audio output reopened")

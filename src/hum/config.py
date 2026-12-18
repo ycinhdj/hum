@@ -15,6 +15,7 @@ DEFAULTS = dict(
     scope="music",        # default search: "music" (YouTube Music) or "video" (YouTube)
     mpv_args=[],          # extra mpv options, e.g. ["--af=loudnorm"]
     download_dir="",      # where downloads go; empty: Music/hum on the phone (Termux), else ~/Music/hum
+    chapter_skip=True,    # in a video with chapters, ⏭ / ⏮ go chapter by chapter (⏭ twice quickly: the next video)
     offline=True,         # play a song from the download folder, when it is saved there, instead of streaming it
 )
 

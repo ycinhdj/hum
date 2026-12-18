@@ -30,6 +30,8 @@ YouTube music in your terminal. Made on Termux, and it runs on any Linux box wit
   downloads, a ring fills around its ⤓ on the widget (with the percentage under it), and its ⤓ shows the
   percentage in the TUI; tap it again to cancel. Once saved, ⤓ becomes ✓. A chapter is cut from the whole
   download, so the next one from the same mix is instant; a whole mix keeps its chapters.
+- **⏭ / ⏮ by chapter** in a long mix, everywhere (the widget, the media card, a headset, the TUI, `hum next`): ⏭ twice
+  quickly goes on to the next video; while a chapter loops, the loop moves along. `chapter_skip = false` to turn it off.
 - **Offline**: a song you saved plays from Music/hum instead of streaming: it starts at once, costs no data and
   works with no connection (the TUI's bar says `✓ offline`, the widget shows a small pin by the clock). Save a
   whole album or playlist for the road: queue it, then **SAVE ALL** on the widget's Up next (or `D` › everything
@@ -90,7 +92,8 @@ hum quit                     # stop the music and the background player
 | | |
 |---|---|
 | `space` | play / pause |
-| `.` `,` | next / previous |
+| `.` `,` | next / previous; in a mix, the next / previous chapter (`.` twice quickly: the next video) |
+| `]` `[` | the next / previous video, past the chapters |
 | `←` `→` | seek 10 s |
 | `+` `-` | volume |
 | `/` | search (`ctrl+t` switches YouTube Music / YouTube) |
@@ -161,6 +164,7 @@ scope = "music"        # or "video"
 mpv_args = []          # e.g. ["--af=loudnorm"]
 download_dir = ""      # default: Music/hum on the phone, ~/Music/hum elsewhere
 offline = true         # play saved songs from the download folder instead of streaming them
+chapter_skip = true    # ⏭ / ⏮ go chapter by chapter in a video that has chapters
 ```
 
 ## How it works

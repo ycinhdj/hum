@@ -246,3 +246,13 @@ def test_play_is_a_fresh_queue():
     assert [l["flags"] for l in loads] == ["replace", "append", "append"]
     assert cmds[-2:] == [["playlist-play-index", 2], ["set_property", "pause", False]]
     assert not any(c == ["playlist-play-index", 0] for c in mpv.play_cmds(songs[:1]))
+
+
+def test_chapter_skip():
+    from hum import chapters
+    chs = [dict(start=0, end=60, title="a"), dict(start=60, end=120, title="b"), dict(start=120, end=180, title="c")]
+    assert chapters.skip(chs, 0, 10, 1) == 1 and chapters.skip(chs, 2, 130, 1) is None   # the last: the next track
+    assert chapters.skip(chs, 1, 90, -1) == 1            # well into a chapter: its start
+    assert chapters.skip(chs, 1, 62, -1) == 0            # just started: the one before
+    assert chapters.skip(chs, 0, 2, -1) is None          # the first, just started: the previous track
+    assert chapters.skip([], -1, 5, 1) is None

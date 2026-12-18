@@ -280,8 +280,10 @@ class HumApp(App):
     """
     BINDINGS = [
         Binding("space", "toggle", "play/pause"),
-        Binding("full_stop,]", "next", "next"),
-        Binding("comma,[", "prev", "prev"),
+        Binding("full_stop", "next", "next"),             # in a mix: the next chapter (twice quickly: the next video)
+        Binding("comma", "prev", "prev"),
+        Binding("right_square_bracket", "next_track", "next video", show=False),
+        Binding("left_square_bracket", "prev_track", "previous video", show=False),
         Binding("slash", "search", "search"),
         Binding("1", "show('browse')", "search", show=False),
         Binding("2", "show('queue')", "queue", show=False),
@@ -887,13 +889,16 @@ class HumApp(App):
         self.cmd("cycle", "pause")
 
     def action_next(self):
-        self.cmd("playlist-next", "force")
+        self.cmd("script-message", "hum-skip", "next")    # the daemon knows the chapters (and ⏭ twice)
 
     def action_prev(self):
-        if (self.st.get("time-pos") or 0) > 5:
-            self.cmd("seek", 0, "absolute")
-        else:
-            self.cmd("playlist-prev", "force")
+        self.cmd("script-message", "hum-skip", "prev")
+
+    def action_next_track(self):
+        self.cmd("script-message", "hum-skip", "next", "track")
+
+    def action_prev_track(self):
+        self.cmd("script-message", "hum-skip", "prev", "track")
 
     def action_seek(self, s):
         self.cmd("seek", s, "relative")

@@ -90,6 +90,18 @@ def jump(chs, i):
     return [["seek", chs[i]["start"], "absolute"], ["set_property", "pause", False]] if 0 <= i < len(chs) else []
 
 
+def skip(chs, i, pos, d):
+    """⏭ (d > 0) / ⏮ inside a video with chapters: the chapter to go to, or None for the next / previous track.
+    ⏮ goes to the start of this chapter, or to the one before in its first seconds (like a track's ⏮)."""
+    if len(chs) < 2 or not 0 <= i < len(chs):
+        return None
+    if d > 0:
+        return i + 1 if i + 1 < len(chs) else None
+    if isinstance(pos, (int, float)) and pos - chs[i]["start"] > 5:
+        return i
+    return i - 1 if i > 0 else None
+
+
 def label(chs, i):
     """'3/12 · Title' for the subtitle lines, '' when there is no chapter."""
     return f"{i + 1}/{len(chs)} · {chs[i]['title']}" if 0 <= i < len(chs) else ""
