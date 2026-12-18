@@ -288,10 +288,13 @@ public class Widget extends AppWidgetProvider {
             long base = (playing && at > 0 && at <= now ? at : now) - (long) (pos * 1000);
             v.setChronometer(R.id.elapsed, base, null, playing);
             v.setViewVisibility(R.id.elapsed, has ? View.VISIBLE : View.INVISIBLE);
-            // the total, or the sleep timer ("⏾ 29m") in the cover's colour; a tap cycles it (off 15 30 60 song)
+            // the total, or the sleep timer (a moon and "29m") in the cover's colour; a tap cycles it (off 15 30 60 song)
             String sleep = s.optString("sleep", "");
-            v.setTextViewText(R.id.total, !sleep.isEmpty() ? sleep : has ? clock(dur) : "");
+            // (the label's "⏾" is not in the phone's font: a moon icon before the minutes instead)
+            String mins = sleep.replaceFirst("^\\S+\\s*", "");
+            v.setTextViewText(R.id.total, !sleep.isEmpty() ? mins : has ? clock(dur) : "");
             v.setTextColor(R.id.total, !sleep.isEmpty() ? lighten(accent) : 0xA6FFFFFF);
+            v.setTextViewCompoundDrawablesRelative(R.id.total, !sleep.isEmpty() ? R.drawable.w_sleep : 0, 0, 0, 0);
             v.setOnClickPendingIntent(R.id.total, cmd(c, "sleep"));
             // playing the saved copy from Music/hum, not the stream: a small pin before the clock
             boolean off = has && s.optBoolean("offline");

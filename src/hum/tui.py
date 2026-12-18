@@ -179,7 +179,7 @@ class Bar(Widget):
         if isinstance(sp, str) and sp.startswith("/") and a.st.get("vid"):
             flags.append("✓ offline")                         # playing the saved copy, not the stream
         if st.get("sleep"):
-            flags.append(st["sleep"])                         # the sleep timer: ⏾ 29m, ⏾ song
+            flags.append(st["sleep"])                         # the sleep timer: ☾ 29m, ☾ song
         if loop:
             flags.append("⟲ chapter")
         elif st.get("loop-file") == "inf":

@@ -396,12 +396,12 @@ class Daemon:
         return "song" if self.sleep.get("song") else str(self.sleep.get("mins"))
 
     def sleep_label(self):
-        """'⏾ 29m', '⏾ song', or '' (no timer)."""
+        """'☾ 29m', '☾ song', or '' (no timer): ☾ is in more fonts than ⏾."""
         if not self.sleep:
             return ""
         if self.sleep.get("song"):
-            return "⏾ song"
-        return f"⏾ {max(1, int((self.sleep['at'] - time.monotonic() + 59) // 60))}m"
+            return "☾ song"
+        return f"☾ {max(1, int((self.sleep['at'] - time.monotonic() + 59) // 60))}m"
 
     async def sleep_watch(self, mine):
         """A timed stop: wait, fade out over 15 s, pause, put the volume back. Gone if the timer changed."""
