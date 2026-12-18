@@ -23,7 +23,9 @@ from .stage import Stage
 
 ICON = dict(video="♪", album="◉", artist="☻", playlist="≡", channel="▣")
 SPARK = " ▁▂▃▄▅▆▇█"
-TABS = [("browse", "search"), ("queue", "queue"), ("now", "now"), ("lyrics", "lyrics"), ("history", "history"), ("chapters", "chapters")]
+TABS = [("browse", "search"), ("queue", "queue"), ("now", "now"), ("lyrics", "lyrics"), ("history", "history"), ("chapters", "chapters"),
+        ("saved", "saved")]
+SHORT = {"lyrics": "lyric", "history": "past", "chapters": "chap"}     # the labels on a narrow screen
 
 
 def rgb(c):
@@ -85,21 +87,22 @@ class Tabs(Static):
     """The tab strip; on narrow screens it drops the numbers, then the badge."""
 
     def layout_for(self, width):
-        """(badge, numbers, gap) for the widest strip that fits: drop the numbers, the badge, then the gaps."""
-        labels = sum(len(label) for _, label in TABS)
+        """(badge, numbers, gap, labels) for the widest strip that fits: drop the numbers, the badge, the gaps,
+        then shorten the longer labels."""
+        full = [label for _, label in TABS]
         n = len(TABS)
-        for badge, numbers, gap in ((True, True, 1), (True, False, 1), (False, False, 1)):
-            if (5 if badge else 0) + labels + n * (2 + (2 if numbers else 0) + gap) <= width:
-                return badge, numbers, gap
-        return False, False, 0
+        for badge, numbers, gap in ((True, True, 1), (True, False, 1), (False, False, 1), (False, False, 0)):
+            if (5 if badge else 0) + sum(map(len, full)) + n * (2 + (2 if numbers else 0) + gap) <= width:
+                return badge, numbers, gap, full
+        return False, False, 0, [SHORT.get(k, label) for k, label in TABS]
 
     def render_tabs(self, current):
         acc = rgb(self.app.accent)
-        badge, numbers, gap = self.layout_for(self.size.width or 80)
+        badge, numbers, gap, labels = self.layout_for(self.size.width or 80)
         t = Text(no_wrap=True, overflow="crop")
         if badge:
             t.append(" hum ", "bold black on " + acc)
-        for i, (key, label) in enumerate(TABS):
+        for i, ((key, _), label) in enumerate(zip(TABS, labels)):
             t.append(" " * gap)
             text = f" {i + 1} {label} " if numbers else f" {label} "
             t.append(text, f"bold black on {acc}" if key == current else "grey62")
@@ -109,9 +112,9 @@ class Tabs(Static):
         self.render_tabs(self.app.query_one(ContentSwitcher).current)
 
     def on_click(self, ev: events.Click):
-        badge, numbers, gap = self.layout_for(self.size.width)
+        badge, numbers, gap, labels = self.layout_for(self.size.width)
         x = 5 if badge else 0
-        for key, label in TABS:
+        for (key, _), label in zip(TABS, labels):
             w = len(label) + (4 if numbers else 2)
             if x + gap <= ev.x < x + gap + w:
                 self.app.show(key)
@@ -261,7 +264,7 @@ class HumApp(App):
     Screen { background: $background; }
     Tabs { height: 1; padding: 0 0; }
     ContentSwitcher { height: 1fr; }
-    #browse, #queue, #history, #chapters { layout: vertical; }
+    #browse, #queue, #history, #chapters, #saved { layout: vertical; }
     #search { border-title-color: $hum-accent; border-subtitle-color: $hum-accent 70%; border: round $hum-accent 50%; height: 3; margin: 0 0; }
     #search:focus { border: round magenta; }
     .head { height: 1; padding: 0 1; color: $text-muted; text-wrap: nowrap; text-overflow: ellipsis; }
@@ -286,6 +289,7 @@ class HumApp(App):
         Binding("4", "show('lyrics')", "lyrics", show=False),
         Binding("5", "show('history')", "history", show=False),
         Binding("6", "show('chapters')", "chapters", show=False),
+        Binding("7", "show('saved')", "saved", show=False),
         Binding("tab", "cycle_tab", "tab", show=False, priority=True),
         Binding("left", "seek(-10)", "-10s", show=False),
         Binding("right", "seek(10)", "+10s", show=False),
@@ -310,6 +314,8 @@ class HumApp(App):
         self.lyrics: dict = {}
         self.extras: dict = {}
         self.covers: dict = {}
+        self.saved_rows: list = []
+        self.saved_armed = None
         self.skips: dict = {}
         self.scope = self.cfg["scope"]
         self.stack: list = []                    # browse history: [(view, highlighted)]
@@ -339,6 +345,9 @@ class HumApp(App):
             with Vertical(id="chapters"):
                 yield Static(classes="head", id="chapters-head")
                 yield ChapterList(id="chapter-list")
+            with Vertical(id="saved"):
+                yield Static(classes="head", id="saved-head")
+                yield OptionList(id="saved-list")
         yield Bar()
         yield Footer(compact=True, show_command_palette=False)
 
@@ -475,9 +484,12 @@ class HumApp(App):
     def show(self, key):
         self.query_one(ContentSwitcher).current = key
         self.query_one(Tabs).render_tabs(key)
-        target = dict(browse="#results", queue="#queue-list", history="#history-list", chapters="#chapter-list").get(key)
+        target = dict(browse="#results", queue="#queue-list", history="#history-list", chapters="#chapter-list",
+                      saved="#saved-list").get(key)
         if key == "history":
             self.fill_history()
+        if key == "saved":
+            self.fill_saved()
         if key == "chapters":
             self.fill_chapters()
             ol = self.query_one("#chapter-list", ChapterList)
@@ -623,7 +635,8 @@ class HumApp(App):
         f = self.focused
         if not isinstance(f, OptionList) or f.highlighted is None:
             return None
-        rows = {"results": self.rows, "history-list": self.hist_rows, "queue-list": self.queue_rows}.get(f.id)
+        rows = {"results": self.rows, "history-list": self.hist_rows, "queue-list": self.queue_rows,
+                "saved-list": [self.saved_play(e) for e in self.saved_rows]}.get(f.id)
         if rows is None or f.highlighted >= len(rows):
             return None
         return rows[f.highlighted]
@@ -665,7 +678,9 @@ class HumApp(App):
         lid = f.id if isinstance(f, OptionList) else None
         key = ev.character if ev.character and ev.character.isprintable() else ev.key
         handled = True
-        if lid in ("results", "history-list"):
+        if lid == "saved-list" and key in ("x", "delete", "P"):
+            self.saved_key(key, f.highlighted)
+        elif lid in ("results", "history-list", "saved-list"):
             it = self.current_item()
             if key == "escape" or key == "backspace":
                 if lid == "results" and self.stack:
@@ -771,6 +786,74 @@ class HumApp(App):
         for k, i in enumerate(idx):
             await self.c.command("playlist-move", i - sum(1 for j in idx[:k] if j < i), cnt)
         self.notify("shuffled upcoming tracks", timeout=2)
+
+    # ------------------------------------------------------------------ saved
+    @work(exclusive=True, group="saved")
+    async def fill_saved(self, keep=None):
+        """Music/hum, newest first: songs (they play offline), and chapters (they play their mix from there)."""
+        from . import download
+        rows = await asyncio.to_thread(download.library, self.cfg)
+        self.saved_rows, self.saved_armed = rows, None
+        ol = self.query_one("#saved-list", OptionList)
+        hl = ol.highlighted
+        ol.clear_options()
+        acc = ACCENT
+        for e in rows:
+            t = Text(no_wrap=True, overflow="ellipsis")
+            t.append("✓ " if e["start"] is None else "§ ", acc if e["start"] is None else "grey50")
+            t.append(e["title"], "bold")
+            t.append("\n  ")
+            if e["start"] is None:
+                t.append(" · ".join(x for x in (e["artist"], e["album"]) if x) or "song", "grey58")
+            else:
+                t.append(" · ".join(x for x in (e["artist"], "from " + (e["album"] or "a mix")) if x), "grey58")
+            if e["duration"]:
+                t.append("  " + fmt(e["duration"]), "grey46")
+            ol.add_option(Option(t))
+        if rows:
+            ol.highlighted = min(keep if keep is not None else (hl or 0), len(rows) - 1)
+        songs = sum(e["start"] is None for e in rows)
+        mb = sum(e["size"] for e in rows) / 1e6
+        self.query_one("#saved-head", Static).update(Text(
+            f"{songs} songs · {len(rows) - songs} chapters · {mb:.0f} MB · enter play · P all songs · a add · n next · x delete"
+            if rows else
+            "nothing saved yet · ⤓ (D) saves the song playing, the widget's SAVE ALL everything up next", "grey50"))
+
+    def saved_play(self, e):
+        """The queue item for a saved row: the song (offline), or a chapter's mix from that chapter."""
+        if e["start"] is None:
+            return dict(type="video", id=e["vid"], title=e["title"], sub=e["artist"], album=e["album"], duration=e["duration"])
+        m = self.meta.get(e["vid"]) or {}                  # the mix as hum knows it, else from the file's tags
+        return dict(type="video", id=e["vid"], title=m.get("title") or e["album"] or e["title"],
+                    sub=m.get("sub") or e["albumartist"] or e["artist"], start=e["start"])
+
+    @on(OptionList.OptionSelected, "#saved-list")
+    def saved_selected(self, ev):
+        e = self.saved_rows[ev.option_index]
+        if e["start"] is not None and self.st.get("vid") == e["vid"]:
+            self.cmd("seek", e["start"], "absolute")       # that mix is playing: just go there
+            return
+        asyncio.create_task(self.enqueue([self.saved_play(e)], "play"))
+
+    def saved_key(self, key, i):
+        from . import download
+        if key == "P":                                     # every saved song, as the queue: an offline playlist
+            songs = [self.saved_play(e) for e in self.saved_rows if e["start"] is None]
+            if songs:
+                asyncio.create_task(self.enqueue(songs, "replace"))
+                self.notify(f"playing your {len(songs)} saved songs, offline")
+            return
+        if i is None or i >= len(self.saved_rows):
+            return
+        e = self.saved_rows[i]
+        if self.saved_armed != e["key"]:                   # x twice: delete is not undone
+            self.saved_armed = e["key"]
+            self.notify(f"press x again to delete {e['file']}", timeout=3)
+            return
+        download.delete(e["key"], self.cfg)
+        self.notify(f"deleted {e['file']}")
+        self.cmd("script-message", "hum-saved")            # the player streams it again; ✓ turns back to ⤓
+        self.fill_saved(keep=i)
 
     # ------------------------------------------------------------------ history
     def fill_history(self):
@@ -933,7 +1016,8 @@ class HumApp(App):
     def refocus(self):
         """Give the view's own list the keys again (none on now / lyrics)."""
         key = self.query_one(ContentSwitcher).current
-        target = dict(browse="#results", queue="#queue-list", history="#history-list", chapters="#chapter-list").get(key)
+        target = dict(browse="#results", queue="#queue-list", history="#history-list", chapters="#chapter-list",
+                      saved="#saved-list").get(key)
         self.call_after_refresh(lambda: self.query_one(target).focus() if target else self.screen.set_focus(None))
 
     def loop_chapter(self, i, toggle=False):

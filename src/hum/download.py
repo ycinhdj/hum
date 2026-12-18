@@ -349,6 +349,72 @@ def offline(cfg=None):
     return {k: os.path.join(d, f) for k, f in load_index(cfg).items() if "@" not in k and f in names}
 
 
+_tags = {}
+
+
+def _tags_of(path):
+    """(title, artist, album, duration, albumartist) from a saved file's tags, cached by its mtime."""
+    st = os.stat(path)
+    hit = _tags.get(path)
+    if hit and hit[0] == st.st_mtime_ns:
+        return hit[1]
+    out = ("", "", "", 0, "")
+    try:
+        import mutagen
+        f = mutagen.File(path)
+        t = f.tags if f is not None else None
+        def one(*names):
+            for n in names:
+                v = t.get(n) if t else None
+                if v:
+                    return str(v[0])
+            return ""
+        out = (one("title", "\xa9nam"), one("artist", "\xa9ART"), one("album", "\xa9alb"),
+               getattr(getattr(f, "info", None), "length", 0) or 0, one("albumartist", "aART"))
+    except Exception:
+        pass
+    _tags[path] = (st.st_mtime_ns, out)
+    return out
+
+
+def library(cfg=None):
+    """What hum saved and is still there, newest first: [{key, vid, start (None: the whole video), file, path,
+    title, artist, album, albumartist (a chapter's: the channel), duration, size, mtime}]."""
+    d = target_dir(cfg)
+    names = present(cfg)
+    out = []
+    for k, f in load_index(cfg).items():
+        if f not in names:
+            continue
+        path = os.path.join(d, f)
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        vid, _, start = k.partition("@")
+        title, artist, album, dur, by = _tags_of(path)
+        out.append(dict(key=k, vid=vid, start=int(start) if start else None, file=f, path=path,
+                        title=title or os.path.splitext(f)[0], artist=artist, album=album, duration=dur, albumartist=by,
+                        size=st.st_size, mtime=st.st_mtime))
+    out.sort(key=lambda e: e["mtime"], reverse=True)
+    return out
+
+
+def delete(key, cfg=None):
+    """Remove a saved file and its entry (its ⤓ comes back, and it streams again)."""
+    idx = load_index(cfg)
+    f = idx.pop(key, None)
+    if f:
+        try:
+            os.remove(os.path.join(target_dir(cfg), f))
+        except FileNotFoundError:
+            pass
+        save_index(idx)
+        if shutil.which("termux-media-scan"):      # so music apps forget it too
+            subprocess.run(["termux-media-scan", os.path.join(target_dir(cfg), f)], capture_output=True, timeout=30)
+    return f
+
+
 def where(path):
     """The saved path as a person would say it: Music/hum/… on the phone."""
     shared = os.path.realpath(os.path.expanduser("~/storage/shared"))

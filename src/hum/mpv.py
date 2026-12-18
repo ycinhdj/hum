@@ -29,6 +29,8 @@ def _load(it, flag, index=None):
     if it.get("sub"):
         title = f"{it['sub']} - {title}"
     c = dict(name="loadfile", url=yt.watch_url(it["id"]), flags=flag, options={"force-media-title": title})
+    if it.get("start"):                                    # a saved chapter: its mix, from there
+        c["options"]["start"] = str(it["start"])
     if index is not None:
         c["index"] = index
     return c
@@ -42,7 +44,7 @@ def enqueue_cmds(items, mode="append", pos=-1, count=0, ids=()):
     cmds = [["set_property", f"{META}/{it['id']}", _meta_of(it)] for it in items]
     if not items:
         return cmds
-    if mode == "play" and len(items) == 1 and items[0]["id"] in ids:
+    if mode == "play" and len(items) == 1 and items[0]["id"] in ids and not items[0].get("start"):
         at = [i for i, v in enumerate(ids) if v == items[0]["id"]]
         return cmds + [["playlist-play-index", next((i for i in at if i >= (pos or 0)), at[0])]]
     if mode == "replace":

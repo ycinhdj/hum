@@ -219,3 +219,20 @@ def test_download_cancel_and_offline_map(tmp_path, monkeypatch):
     (tmp_path / "Chan - Bit.opus").write_bytes(b"")
     d.save_index({"AAAAAAAAAAA": "Chan - Song.opus", "BBBBBBBBBBB@60": "Chan - Bit.opus", "CCCCCCCCCCC": "gone.opus"})
     assert d.offline({"download_dir": str(tmp_path)}) == {"AAAAAAAAAAA": str(tmp_path / "Chan - Song.opus")}
+
+
+def test_saved_chapter_plays_its_mix_from_there():
+    from hum import mpv
+    cmds = mpv.enqueue_cmds([dict(id="AAAAAAAAAAA", title="Mix", start=1421)], "play", 0, 2, ["AAAAAAAAAAA", "BBBBBBBBBBB"])
+    load = [c for c in cmds if isinstance(c, dict)][0]
+    assert load["options"]["start"] == "1421"          # not a jump to the queued copy (it would not start there)
+    assert ["playlist-play-index", 1] in cmds
+
+
+def test_tab_strip_fits_a_phone():
+    from hum.tui import Tabs, TABS
+    t = Tabs()
+    for w in (50,):
+        badge, numbers, gap, labels = t.layout_for(w)
+        assert sum(map(len, labels)) + len(TABS) * (2 + gap) <= w
+    assert t.layout_for(120)[:2] == (True, True)

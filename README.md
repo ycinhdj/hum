@@ -34,7 +34,8 @@ YouTube music in your terminal. Made on Termux, and it runs on any Linux box wit
   works with no connection (the TUI's bar says `✓ offline`, the widget shows a small pin by the clock). Save a
   whole album or playlist for the road: queue it, then **SAVE ALL** on the widget's Up next (or `D` › everything
   up next, or `hum download queue`): what plays from now on, the saved songs skipped; a tap on "STOP 3/12" stops it. Set
-  `offline = false` to always stream.
+  `offline = false` to always stream. The TUI's **saved** tab (`7`) lists it all: `P` plays every saved song, a
+  saved chapter plays its mix from there, `x` twice deletes one.
 - **SponsorBlock**: skips the non-music parts of music videos (intros, talking). The lookup sends only a 4-character
   hash prefix, never the video id.
 - **Keeps playing** when you close it: playback lives in a background mpv. Quit and reopen, or drive it from the shell.
@@ -93,13 +94,14 @@ hum quit                     # stop the music and the background player
 | `←` `→` | seek 10 s |
 | `+` `-` | volume |
 | `/` | search (`ctrl+t` switches YouTube Music / YouTube) |
-| `tab`, `1`–`6` | search · queue · now · lyrics · history · chapters |
+| `tab`, `1`–`7` | search · queue · now · lyrics · history · chapters · saved |
 | `enter` | play now (or open an album, artist or playlist) |
 | `n` / `a` | play next / add to the queue (works on albums and playlists too) |
 | `P` / `A` | play all / add all from the page |
 | `r` / `R` | radio from the song / autoplay radio on or off |
 | `c` · `L` · `m` | chapters tab · loop: chapter → track → off · jump to the most replayed part |
 | `D` | download: this song, this chapter, or everything up next |
+| `7` | saved: what is in Music/hum (`enter` play, `P` play all saved songs offline, `x` twice: delete) |
 | chapters: `enter` `l` `d` | play the chapter · loop it (again to stop) · download it; a tap on its ⟲ or ⤓ does the same |
 | queue: `d` `J` `K` `s` `C` | remove · move down / up · shuffle upcoming · clear |
 | `q` / `Q` | close (music keeps playing) / stop everything |
