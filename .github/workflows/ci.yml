@@ -65,6 +65,7 @@ jobs:
     name: termux (${{ matrix.arch }})
     needs: dist
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60                    # a stuck mirror must not hold a release for hours
     strategy:
       fail-fast: false
       matrix:
@@ -91,12 +92,13 @@ jobs:
             bash -c 'set -e
               cp -r /src/dist ~/dist && cp /src/install.sh ~/
               # package servers fail now and then (a mirror mid-sync, a 404, a Cloudflare 52x): retry each
-              # download, and run the install up to 4 times, each time from a different mirror group
+              # download, and run the install up to 4 times, each time from a different mirror group; a mirror
+              # that stalls (it happens, silently) is given up after a while, like one that fails
               echo "Acquire::Retries \"5\";" > "$PREFIX/etc/apt/apt.conf.d/80retries"
               ok=
               for group in default europe north_america asia; do
                 ln -sfn "$PREFIX/etc/termux/mirrors/$group" "$PREFIX/etc/termux/chosen_mirrors"
-                if (yes | pkg update >/dev/null 2>&1 || true; HUM_DIST=~/dist HUM_NO_APP=1 sh ~/install.sh); then ok=1; break; fi
+                if (yes | timeout 600 pkg update >/dev/null 2>&1 || true; HUM_DIST=~/dist HUM_NO_APP=1 timeout 1500 sh ~/install.sh); then ok=1; break; fi
                 echo "install failed with the $group mirrors, trying the next group"
               done
               [ -n "$ok" ]
