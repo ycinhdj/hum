@@ -65,7 +65,7 @@ jobs:
     name: termux (${{ matrix.arch }})
     needs: dist
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60                    # a stuck mirror must not hold a release for hours
+    timeout-minutes: 75                    # 4 mirror groups x (5 + 10 min) fit; a stuck one never holds a release
     strategy:
       fail-fast: false
       matrix:
@@ -98,7 +98,8 @@ jobs:
               ok=
               for group in default europe north_america asia; do
                 ln -sfn "$PREFIX/etc/termux/mirrors/$group" "$PREFIX/etc/termux/chosen_mirrors"
-                if (yes | timeout 600 pkg update >/dev/null 2>&1 || true; HUM_DIST=~/dist HUM_NO_APP=1 timeout 1500 sh ~/install.sh); then ok=1; break; fi
+                echo "== $group mirrors: pkg update ($(date +%T))"
+                if (yes | timeout 300 pkg update >/dev/null 2>&1 || true; echo "== $group mirrors: install ($(date +%T))"; HUM_DIST=~/dist HUM_NO_APP=1 timeout 600 sh ~/install.sh); then ok=1; break; fi
                 echo "install failed with the $group mirrors, trying the next group"
               done
               [ -n "$ok" ]

@@ -227,6 +227,9 @@ class ChapterList(OptionList):
     def on_mouse_down(self, ev: events.MouseDown):
         self.press = "loop" if ev.x < 3 else "download" if ev.x < 6 else None
 
+    def on_key(self, ev: events.Key):
+        self.press = None                          # the keyboard means the row itself
+
 
 class Download(ModalScreen):
     """⤓ on a video with chapters: this chapter, or the whole video?"""
@@ -844,14 +847,14 @@ class HumApp(App):
         d = self.st.get("download")
         saving = d.get("i", -1) if isinstance(d, dict) and d.get("vid") == self.st.get("vid") else -1
         from . import download
-        names, chan = download.saved_names(self.cfg), (self.meta.get(self.st.get("vid")) or {}).get("sub") or ""
+        vid = self.st.get("vid")
         opts = []
         for i, c in enumerate(chs):
             now = i == cur
             lit = now and looping
             opts.append(Option(Text.assemble(
-                (" ⟲ ", "bold " + acc if lit else "grey50"), (" ✓  " if i != saving and download.file_name(chan, c["title"]) in names else " ⤓  ",
-                 "bold " + acc if i == saving else acc if download.file_name(chan, c["title"]) in names else "grey50"),
+                (" ⟲ ", "bold " + acc if lit else "grey50"), (" ✓  " if i != saving and download.saved(vid, c, self.cfg) else " ⤓  ",
+                 "bold " + acc if i == saving else acc if download.saved(vid, c, self.cfg) else "grey50"),
                 ("▶ " if now else "  ", "bold " + acc),
                 (f"{i + 1:>{w}}  ", "grey85" if now else "grey58"), (f"{fmt(c['start']):>{tw}}  ", "grey85" if now else "grey58"),
                 (c["title"], "bold " + acc if now else ""), (f"  {fmt(c['end'] - c['start'])}", "grey85" if now else "grey50"),
@@ -892,8 +895,8 @@ class HumApp(App):
     def song_saved(self):
         """Is the song playing in Music/hum already? (the now view's ⤓ turns into ✓)"""
         from . import download
-        m = self.meta.get(self.st.get("vid")) or {}
-        return bool(m.get("title")) and download.file_name(m.get("sub") or "", m["title"]) in download.saved_names(self.cfg)
+        vid = self.st.get("vid")
+        return bool(vid) and download.saved(vid, cfg=self.cfg)
 
     def download(self, kind, i=None):
         """Ask the daemon to save the song or chapter i to Music/hum (it reports back via hum-status)."""

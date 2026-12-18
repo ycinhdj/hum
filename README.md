@@ -24,8 +24,8 @@ YouTube music in your terminal. Made on Termux, and it runs on any Linux box wit
   under it, and listed in their own tab (`6` or `c`). Jump to any chapter, or **loop one**: ⟲ cycles chapter → track
   → off. Uploader numbering ("03 - …", "[12:34] …") is stripped from the names. The phone gets them too (see below).
 - **Download** the song, or just one chapter, with ⤓ (or `D`): audio only, YouTube's best stream (usually Opus,
-  ~150 kbps) as it is, never re-encoded, named "Channel - Song" or "Channel - Chapter", in the phone's **Music/hum**
-  folder (music apps see it right away). Inside: the cover, the track info (a mix's "Song - Artist" chapter is
+  ~150 kbps) as it is, never re-encoded, named "Channel - Song" or "Channel - Chapter" (" (2)" when another one has that name), in the
+  phone's **Music/hum** folder (music apps see it right away). Inside: the cover, the track info (a mix's "Song - Artist" chapter is
   tagged as that song by that artist, track 7/18 of the mix) and the lyrics, synced when there are some. While it
   downloads, a ring fills around its ⤓ on the widget (with the percentage under it), and its ⤓ shows the
   percentage in the TUI; once saved, ⤓ becomes ✓. A chapter is cut from the whole download, so the next one
@@ -115,7 +115,8 @@ opens Termux.
 
 **Chapters on the phone.** When a video has chapters, the media card shows the chapter's name, with "5/12 · the video"
 after it, and its ⟲ button cycles chapter → track → off. The widget gets a **Chapters** tab next to **Up next**:
-tap a chapter to play it, its ⟲ to loop it, or its ⤓ to download it; the ⤓ by the counter downloads the song. A second notification, **Chapters**, sits under the media card: a bar
+tap a chapter to play it, its ⟲ to loop it, or its ⤓ to download it; the ⤓ beside the title, at the top, downloads
+the song. Under the controls: the time played, the bar and the total. A second notification, **Chapters**, sits under the media card: a bar
 of every chapter in proportion (tap one to jump to it), the cover, and previous / loop / next / download chapter
 buttons. A toast says when a download is saved.
 Android 13+ asks once for the permission to show it; the media card itself doesn't need it.

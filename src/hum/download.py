@@ -57,11 +57,15 @@ def split_song(name):
 def source(vid, progress=None):
     """(path, info): the video's whole audio in the cache, its best stream, downloaded once. progress(0..100)."""
     info_f = paths.cache("downloads", f"{vid}.json")
-    for f in glob.glob(paths.cache("downloads", f"{vid}.*")):
-        if not f.endswith((".part", ".ytdl", ".tmp", ".json")) and os.path.exists(info_f):
+    try:
+        with open(info_f) as fh:
+            info = json.load(fh)
+        f = paths.cache("downloads", info["file"])
+        if os.path.exists(f):
             os.utime(f)
-            with open(info_f) as fh:
-                return f, json.load(fh)
+            return f, info
+    except (OSError, ValueError, KeyError):
+        pass
     import yt_dlp
 
     def hook(d):
@@ -78,6 +82,7 @@ def source(vid, progress=None):
         path = y.prepare_filename(info)
     keep = {k: info.get(k) for k in ("title", "channel", "uploader", "artist", "creator", "track", "album",
                                      "release_year", "upload_date", "acodec", "abr", "duration")}
+    keep["file"] = os.path.basename(path)          # the one this info describes
     with open(info_f, "w") as fh:
         json.dump(keep, fh)
     prune()
@@ -164,6 +169,11 @@ def save(vid, meta, chapter=None, cfg=None, progress=None):
     meta: hum's track metadata (title, sub = the channel or artist, album, thumb). progress(stage, pct)."""
     if not shutil.which("ffmpeg"):
         raise RuntimeError("downloads need ffmpeg (pkg install ffmpeg, or your distro's ffmpeg)")
+    idx = load_index(cfg)
+    k = key(vid, chapter)
+    dest_dir = target_dir(cfg)
+    if idx.get(k) and os.path.exists(os.path.join(dest_dir, idx[k])):   # already there: no download at all
+        return os.path.join(dest_dir, idx[k])
     say = progress or (lambda *_: None)
     say("fetching", 0)
     src, info = source(vid, lambda p: say("fetching", p))
@@ -172,11 +182,13 @@ def save(vid, meta, chapter=None, cfg=None, progress=None):
     video = meta.get("title") or info.get("title") or vid
     name = chapter["title"] if chapter else video
     ext = EXT.get((info.get("acodec") or "").split(".")[0], os.path.splitext(src)[1] if not src.endswith(".webm") else ".opus")
-    dest_dir = target_dir(cfg)
     os.makedirs(dest_dir, exist_ok=True)
-    dest = os.path.join(dest_dir, file_name(channel, name) + ext)
-    if os.path.exists(dest):
-        return dest
+    base, n = file_name(channel, name), 1
+    taken = set(idx.values())
+    dest = os.path.join(dest_dir, base + ext)
+    while os.path.exists(dest) or os.path.basename(dest) in taken:   # another chapter or song by that name
+        n += 1
+        dest = os.path.join(dest_dir, f"{base} ({n}){ext}")
 
     # the track info: a mix's "Song - Artist" chapter is that song by that artist, on the mix as an album
     year = str(info.get("release_year") or (info.get("upload_date") or "")[:4] or "")
@@ -212,25 +224,99 @@ def save(vid, meta, chapter=None, cfg=None, progress=None):
             raise RuntimeError((r.stderr or "ffmpeg failed").strip().splitlines()[-1])
         tag(out, tags, square_cover(vid, meta.get("thumb")), lyrics)
         shutil.move(out, dest)
+    idx = load_index(cfg)                          # (re-read: another download may have finished meanwhile)
+    idx[k] = os.path.basename(dest)
+    save_index(idx)
+    global _index_cache
+    _index_cache = (0.0, {})
     if shutil.which("termux-media-scan"):          # so music apps see it right away
         subprocess.run(["termux-media-scan", dest], capture_output=True, timeout=30)
     return dest
 
 
-_saved = (None, 0.0, frozenset())
+def key(vid, chapter=None):
+    """What a saved file is: the video, or a chapter of it by its start (stable, and in the file's own link)."""
+    return f"{vid}@{int(chapter['start'])}" if chapter else vid
 
 
-def saved_names(cfg=None):
-    """The names (no extension) already in the download folder; re-read only when the folder changes."""
-    global _saved
+def key_of_url(url):
+    """The key back from the link hum writes in the comment tag (…watch?v=ID, &t=START for a chapter)."""
+    m = re.search(r"[?&]v=([A-Za-z0-9_-]{11})(?:&t=(\d+))?", url or "")
+    return (f"{m.group(1)}@{m.group(2)}" if m.group(2) else m.group(1)) if m else None
+
+
+def _index_file():
+    return paths.state("downloads.json")
+
+
+def load_index(cfg=None):
+    """{key: file name} of what hum saved. Built once from the folder's files (their comment link) when missing,
+    so downloads from before the index count too."""
+    try:
+        with open(_index_file()) as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        pass
+    idx = {}
     d = target_dir(cfg)
+    try:
+        import mutagen
+        for f in sorted(os.listdir(d)):
+            try:
+                m = mutagen.File(os.path.join(d, f))
+                tags = m.tags if m is not None else None
+                url = (tags.get("comment") or tags.get("\xa9cmt") or [""])[0] if tags else ""
+            except Exception:
+                continue
+            k = key_of_url(str(url))
+            if k:
+                idx.setdefault(k, f)
+    except OSError:
+        pass
+    save_index(idx)
+    return idx
+
+
+def save_index(idx):
+    tmp = _index_file() + ".tmp"
+    with open(tmp, "w") as fh:
+        json.dump(idx, fh, ensure_ascii=False)
+    os.replace(tmp, _index_file())
+
+
+_listing = (None, 0.0, 0.0, frozenset())
+
+
+def present(cfg=None):
+    """File names in the download folder, re-read at most every few seconds and only when it changed."""
+    global _listing
+    import time
+    d = target_dir(cfg)
+    now = time.monotonic()
+    if _listing[0] == d and now - _listing[2] < 3:
+        return _listing[3]
     try:
         mtime = os.stat(d).st_mtime
     except OSError:
         return frozenset()
-    if _saved[0] != d or _saved[1] != mtime:
-        _saved = (d, mtime, frozenset(os.path.splitext(f)[0] for f in os.listdir(d)))
-    return _saved[2]
+    if _listing[0] != d or _listing[1] != mtime:
+        _listing = (d, mtime, now, frozenset(os.listdir(d)))
+    else:
+        _listing = (d, mtime, now, _listing[3])
+    return _listing[3]
+
+
+_index_cache = (0.0, {})
+
+
+def saved(vid, chapter=None, cfg=None):
+    """Is this video (or this chapter of it) in the download folder? (✓)"""
+    global _index_cache
+    import time
+    if time.monotonic() - _index_cache[0] > 3:
+        _index_cache = (time.monotonic(), load_index(cfg))
+    f = _index_cache[1].get(key(vid, chapter))
+    return bool(f) and f in present(cfg)
 
 
 def where(path):

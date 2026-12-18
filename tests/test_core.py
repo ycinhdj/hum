@@ -1,4 +1,5 @@
 """Offline tests: nothing here talks to YouTube (CI runners get rate-limited)."""
+import os
 import subprocess
 import sys
 
@@ -146,3 +147,54 @@ def test_download_file_names():
     assert safe('AC/DC: "Back" in <Black>?') == "AC DC Back in Black"
     assert safe("...") == "untitled"
     assert len(safe("x" * 400)) == 150
+
+
+def test_download_helpers():
+    from hum import download as d
+    assert d.split_song("Do You Feel It Too? - Monolithic") == ("Do You Feel It Too?", "Monolithic")
+    assert d.split_song("Turquoise Hexagon Sun") == ("Turquoise Hexagon Sun", None)
+    assert d.lrc({"synced": [[0, "♪"], [62900, "Love, love is a verb"]]}) == "[00:00.00]♪\n[01:02.90]Love, love is a verb"
+    assert d.lrc({"synced": None, "plain": "words"}) == "words"
+    assert d.lrc(None) is None
+    assert d.key("XaJn3QqiIUc", {"start": 1421.7}) == "XaJn3QqiIUc@1421"
+    assert d.key_of_url("https://www.youtube.com/watch?v=XaJn3QqiIUc&t=1421") == "XaJn3QqiIUc@1421"
+    assert d.key_of_url("https://www.youtube.com/watch?v=xMV6l2y67rk") == "xMV6l2y67rk"
+    assert d.key_of_url("") is None
+
+
+def test_download_source_uses_the_file_its_info_names(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    from hum import download as d, paths
+    for ext in ("m4a", "webm"):
+        open(paths.cache("downloads", f"abcdefghijk.{ext}"), "w").close()
+    with open(paths.cache("downloads", "abcdefghijk.json"), "w") as fh:
+        fh.write('{"file": "abcdefghijk.webm", "acodec": "opus"}')
+    path, info = d.source("abcdefghijk")
+    assert path.endswith("abcdefghijk.webm") and info["acodec"] == "opus"
+
+
+@pytest.mark.skipif(not __import__("shutil").which("ffmpeg"), reason="needs ffmpeg")
+def test_download_index_names_and_no_refetch(tmp_path, monkeypatch):
+    pytest.importorskip("mutagen")
+    for var in ("XDG_CACHE_HOME", "XDG_STATE_HOME"):
+        monkeypatch.setenv(var, str(tmp_path / var))
+    from hum import download as d, yt
+    src = tmp_path / "src.opus"
+    subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "sine=d=4", "-c:a", "libopus", str(src)], check=True)
+    calls = []
+
+    def source(vid, progress=None):
+        calls.append(vid)
+        return str(src), {"acodec": "opus", "duration": 4}
+    monkeypatch.setattr(d, "source", source)
+    monkeypatch.setattr(d, "square_cover", lambda *a: None)
+    monkeypatch.setattr(yt, "lyrics", lambda *a: None)
+    cfg = {"download_dir": str(tmp_path / "Music")}
+    a = d.save("AAAAAAAAAAA", {"title": "Mix A", "sub": "Chan"}, dict(start=0, end=2, title="Intro", i=0, n=2), cfg)
+    b = d.save("BBBBBBBBBBB", {"title": "Mix B", "sub": "Chan"}, dict(start=0, end=2, title="Intro", i=0, n=2), cfg)
+    assert os.path.basename(a) == "Chan - Intro.opus" and os.path.basename(b) == "Chan - Intro (2).opus"
+    assert d.saved("AAAAAAAAAAA", {"start": 0}, cfg) and not d.saved("AAAAAAAAAAA", cfg=cfg)
+    assert d.save("AAAAAAAAAAA", {"title": "Mix A", "sub": "Chan"}, dict(start=0, end=2, title="Intro", i=0, n=2), cfg) == a
+    assert calls == ["AAAAAAAAAAA", "BBBBBBBBBBB"]          # the second ask for A downloaded nothing
+    os.remove(d._index_file())                              # an old install: the index is rebuilt from the files' links
+    assert d.load_index(cfg) == {"AAAAAAAAAAA@0": "Chan - Intro.opus", "BBBBBBBBBBB@0": "Chan - Intro (2).opus"}
