@@ -182,6 +182,12 @@ public class Widget extends AppWidgetProvider {
         }
     }
 
+    /** Like the Chronometer: 04:05 under an hour, 2:33:11 above. */
+    static String clock(double secs) {
+        int t = (int) Math.round(secs);
+        return t <= 0 ? "" : t >= 3600 ? String.format("%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60) : String.format("%02d:%02d", t / 60, t % 60);
+    }
+
     static String time(double secs) {
         int t = (int) Math.round(secs);
         return t <= 0 ? "" : t >= 3600 ? String.format("%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60) : String.format("%d:%02d", t / 60, t % 60);
@@ -276,17 +282,29 @@ public class Widget extends AppWidgetProvider {
             long base = (playing && at > 0 && at <= now ? at : now) - (long) (pos * 1000);
             v.setChronometer(R.id.elapsed, base, null, playing);
             v.setViewVisibility(R.id.elapsed, has ? View.VISIBLE : View.INVISIBLE);
-            v.setTextViewText(R.id.total, has ? time(dur) : "");
+            v.setTextViewText(R.id.total, has ? clock(dur) : "");
 
-            // ⤓ this song, by its name (not by the list: it is about what plays); ✓ once it is saved
+            // ⤓ this song, by its name (not by the list: it is about what plays). While it downloads a ring fills
+            // around the arrow, the percentage under it; ✓ once saved. A chapter's ring is in its row when the
+            // Chapters list shows, else here.
             JSONObject d = s.optJSONObject("download");
-            boolean mine = d != null && d.optString("vid").equals(s.optString("vid")) && d.optInt("i", -1) < 0;
+            JSONArray chl = s.optJSONArray("chapters");
+            boolean listCh = layout == R.layout.w_full && has && chl != null && chl.length() > 0 && Prefs.list(c).equals("chapters");
+            boolean mine = d != null && d.optString("vid").equals(s.optString("vid")) && (d.optInt("i", -1) < 0 || !listCh);
             boolean saved = s.optBoolean("saved");
-            v.setViewVisibility(R.id.dl, has && live ? View.VISIBLE : View.GONE);
-            v.setOnClickPendingIntent(R.id.dl, cmd(c, "download"));
+            boolean fetching = mine && "fetching".equals(d.optString("stage"));
+            v.setViewVisibility(R.id.dl_box, has && live ? View.VISIBLE : View.GONE);
+            v.setOnClickPendingIntent(R.id.dl_box, cmd(c, "download"));
             v.setImageViewResource(R.id.dl, saved && !mine ? R.drawable.w_check : R.drawable.w_download);
             v.setInt(R.id.dl, "setColorFilter", mine || saved ? lighten(accent) : 0xFFFFFFFF);
             v.setInt(R.id.dl, "setImageAlpha", mine || saved ? 255 : 170);
+            v.setViewVisibility(R.id.dl_ring, mine ? View.VISIBLE : View.GONE);
+            v.setViewVisibility(R.id.dl_pct, mine ? View.VISIBLE : View.GONE);
+            if (mine) {
+                v.setProgressBar(R.id.dl_ring, 100, fetching ? Math.max(3, d.optInt("pct")) : 100, false);
+                if (Build.VERSION.SDK_INT >= 31) v.setColorStateList(R.id.dl_ring, "setProgressTintList", ColorStateList.valueOf(lighten(accent)));
+                v.setTextViewText(R.id.dl_pct, fetching ? d.optInt("pct") + "%" : "…");     // … : tagging, a second
+            }
         }
 
         // images
@@ -328,15 +346,6 @@ public class Widget extends AppWidgetProvider {
             v.setOnClickPendingIntent(R.id.tab_queue, cmd(c, "list-queue"));
             v.setOnClickPendingIntent(R.id.tab_chapters, cmd(c, "list-chapters"));
             if (showCh) v.setTextViewText(R.id.label, s.optInt("chapter", -1) >= 0 ? (s.optInt("chapter") + 1) + " / " + chs.length() : chs.length() + "");
-            // a download under way: a thin line under what is being saved (this song up here, a chapter in its row)
-            JSONObject d = s.optJSONObject("download");
-            boolean here = d != null && d.optString("vid").equals(s.optString("vid"))
-                    && (d.optInt("i", -1) < 0 || !showCh);    // a chapter's line is in its row when the list shows
-            v.setViewVisibility(R.id.dl_prog, here ? View.VISIBLE : View.GONE);
-            if (here) {
-                v.setProgressBar(R.id.dl_prog, 100, d.optInt("pct"), false);
-                if (Build.VERSION.SDK_INT >= 31) v.setColorStateList(R.id.dl_prog, "setProgressTintList", ColorStateList.valueOf(lighten(accent)));
-            }
             if (hasCh) v.setViewVisibility(R.id.upnext, View.VISIBLE);
         }
         return v;
@@ -405,16 +414,16 @@ public class Widget extends AppWidgetProvider {
             row.setInt(R.id.row_loop, "setImageAlpha", now && looping ? 255 : 80);   // faint until it loops
             row.setOnClickFillInIntent(R.id.row, new Intent().putExtra("kind", "chapter").putExtra("i", k));
             row.setOnClickFillInIntent(R.id.row_loop, new Intent().putExtra("kind", "loop-chapter").putExtra("i", k));
-            row.setOnClickFillInIntent(R.id.row_dl, new Intent().putExtra("kind", "download-chapter").putExtra("i", k));
+            row.setOnClickFillInIntent(R.id.row_dl_box, new Intent().putExtra("kind", "download-chapter").putExtra("i", k));
             boolean saving = dl != null && dl.optInt("i", -1) == k && dl.optString("vid").equals(s.optString("vid"));
             boolean done = !saving && savedCh.contains(k);
             row.setImageViewResource(R.id.row_dl, done ? R.drawable.w_check : R.drawable.w_download);
             row.setInt(R.id.row_dl, "setImageAlpha", saving || done ? 255 : 80);
             row.setInt(R.id.row_dl, "setColorFilter", saving || done ? lit : 0xFFFFFFFF);
-            row.setViewVisibility(R.id.row_prog, saving ? View.VISIBLE : View.GONE);
+            row.setViewVisibility(R.id.row_ring, saving ? View.VISIBLE : View.GONE);   // a ring fills around its ⤓
             if (saving) {
-                row.setProgressBar(R.id.row_prog, 100, dl.optInt("pct"), false);
-                if (Build.VERSION.SDK_INT >= 31) row.setColorStateList(R.id.row_prog, "setProgressTintList", ColorStateList.valueOf(lit));
+                row.setProgressBar(R.id.row_ring, 100, "fetching".equals(dl.optString("stage")) ? Math.max(3, dl.optInt("pct")) : 100, false);
+                if (Build.VERSION.SDK_INT >= 31) row.setColorStateList(R.id.row_ring, "setProgressTintList", ColorStateList.valueOf(lit));
             }
             items.addItem(1000 + k, row);
         }

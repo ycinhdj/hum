@@ -12,10 +12,17 @@
                 <requestFocus />
             </TextView>
                     <TextView android:id="@+id/artist" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Massive Attack" android:textColor="#FFE650A0" android:textSize="13sp" android:singleLine="true" android:ellipsize="end" />
-                    <!-- a download of this song: a thin line that fills, then goes -->
-                    <ProgressBar android:id="@+id/dl_prog" style="@android:style/Widget.ProgressBar.Horizontal" android:layout_width="match_parent" android:layout_height="3dp" android:layout_marginTop="5dp" android:max="100" android:progress="0" android:progressDrawable="@drawable/w_progress" android:visibility="gone" />
                 </LinearLayout>
-                    <ImageView android:id="@+id/dl" android:layout_width="44dp" android:layout_height="44dp" android:padding="12dp" android:src="@drawable/w_download" android:layout_gravity="center_vertical" android:background="?android:attr/selectableItemBackgroundBorderless" android:contentDescription="Download this song" />
+                    <!-- ⤓ this song: a ring fills around the arrow while it downloads, the percentage under it; ✓ once saved -->
+                    <FrameLayout android:id="@+id/dl_box" android:layout_width="44dp" android:layout_height="44dp" android:layout_gravity="center_vertical" android:background="?android:attr/selectableItemBackgroundBorderless" android:contentDescription="Download this song">
+                        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:orientation="vertical" android:gravity="center_horizontal">
+                            <FrameLayout android:layout_width="28dp" android:layout_height="28dp">
+                                <ProgressBar android:id="@+id/dl_ring" style="@android:style/Widget.ProgressBar.Horizontal" android:layout_width="28dp" android:layout_height="28dp" android:indeterminateOnly="false" android:max="100" android:progress="0" android:progressDrawable="@drawable/w_ring" android:visibility="gone" />
+                                <ImageView android:id="@+id/dl" android:layout_width="18dp" android:layout_height="18dp" android:layout_gravity="center" android:src="@drawable/w_download" />
+                            </FrameLayout>
+                            <TextView android:id="@+id/dl_pct" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="1dp" android:textSize="10sp" android:fontFamily="sans-serif-medium" android:textColor="#EEFFFFFF" android:fontFeatureSettings="tnum" android:includeFontPadding="false" android:visibility="gone" />
+                        </LinearLayout>
+                    </FrameLayout>
                 </LinearLayout>
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="4dp">
                     <FrameLayout android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1">

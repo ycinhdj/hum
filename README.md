@@ -27,7 +27,8 @@ YouTube music in your terminal. Made on Termux, and it runs on any Linux box wit
   ~150 kbps) as it is, never re-encoded, named "Channel - Song" or "Channel - Chapter", in the phone's **Music/hum**
   folder (music apps see it right away). Inside: the cover, the track info (a mix's "Song - Artist" chapter is
   tagged as that song by that artist, track 7/18 of the mix) and the lyrics, synced when there are some. While it
-  downloads, a thin line fills under its name on the widget, and its ⤓ shows the percentage in the TUI. A chapter is cut from the whole download, so the next one
+  downloads, a ring fills around its ⤓ on the widget (with the percentage under it), and its ⤓ shows the
+  percentage in the TUI; once saved, ⤓ becomes ✓. A chapter is cut from the whole download, so the next one
   from the same mix is instant.
 - **SponsorBlock**: skips the non-music parts of music videos (intros, talking). The lookup sends only a 4-character
   hash prefix, never the video id.
