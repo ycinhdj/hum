@@ -377,6 +377,30 @@ def _tags_of(path):
     return out
 
 
+def file_lyrics(vid, cfg=None):
+    """The lyrics kept in a saved song's file ({synced, plain, source} like yt.lyrics), or None: offline lyrics."""
+    f = offline(cfg).get(vid)
+    if not f:
+        return None
+    try:
+        import mutagen
+        m = mutagen.File(f)
+        t = m.tags if m is not None else None
+        text = next((str(t[k][0]) for k in ("lyrics", "\xa9lyr", "unsyncedlyrics") if t and t.get(k)), "")
+    except Exception:
+        return None
+    if not text.strip():
+        return None
+    synced = []
+    for line in text.splitlines():
+        mt = re.match(r"\[(\d+):(\d+(?:\.\d+)?)\](.*)", line)
+        if mt:
+            synced.append([int((int(mt.group(1)) * 60 + float(mt.group(2))) * 1000), mt.group(3).strip() or "♪"])
+    if synced and len(synced) >= len([l for l in text.splitlines() if l.strip()]) // 2:
+        return dict(synced=synced, plain=None, source="the saved file")
+    return dict(synced=None, plain=text, source="the saved file")
+
+
 def library(cfg=None):
     """What hum saved and is still there, newest first: [{key, vid, start (None: the whole video), file, path,
     title, artist, album, albumartist (a chapter's: the channel), duration, size, mtime}]."""

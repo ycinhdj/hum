@@ -40,7 +40,7 @@ import java.util.Map;
  */
 public class Widget extends AppWidgetProvider {
     static final String PREFS = "widget", STATE = "state";
-    static final int QUEUE_MAX = 12, CHAPTERS_MAX = 100;
+    static final int QUEUE_MAX = 12, CHAPTERS_MAX = 100, SAVED_MAX = 60;
 
     @Override
     public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
@@ -348,21 +348,32 @@ public class Widget extends AppWidgetProvider {
         if (layout == R.layout.w_full) {
             JSONArray chs = s.optJSONArray("chapters");
             boolean hasCh = has && chs != null && chs.length() > 0;
-            boolean showCh = hasCh && Prefs.list(c).equals("chapters");
-            if (showCh) chapters(c, s, chs, v, accent);
+            JSONArray lib = s.optJSONArray("library");
+            boolean hasLib = lib != null && lib.length() > 0;
+            String want = Prefs.list(c);
+            boolean showSaved = hasLib && want.equals("saved");
+            boolean showCh = !showSaved && hasCh && want.equals("chapters");
+            if (showSaved) saved(c, lib, img, v);
+            else if (showCh) chapters(c, s, chs, v, accent);
             else queue(c, s, img, v);
-            // the list's tabs: UP NEXT | CHAPTERS (only when the video has chapters); the counter follows the list
+            // the list's tabs: UP NEXT | CHAPTERS (when the video has them) | SAVED (when something is); the counter
+            // follows the list
+            boolean showQ = !showSaved && !showCh;
             v.setViewVisibility(R.id.tab_chapters, hasCh ? View.VISIBLE : View.GONE);
-            v.setTextColor(R.id.tab_queue, showCh ? 0x80FFFFFF : 0xCCFFFFFF);
+            v.setViewVisibility(R.id.tab_saved, hasLib ? View.VISIBLE : View.GONE);
+            v.setTextColor(R.id.tab_queue, showQ ? 0xCCFFFFFF : 0x80FFFFFF);
             v.setTextColor(R.id.tab_chapters, showCh ? 0xCCFFFFFF : 0x80FFFFFF);
+            v.setTextColor(R.id.tab_saved, showSaved ? 0xCCFFFFFF : 0x80FFFFFF);
             v.setOnClickPendingIntent(R.id.tab_queue, cmd(c, "list-queue"));
             v.setOnClickPendingIntent(R.id.tab_chapters, cmd(c, "list-chapters"));
+            v.setOnClickPendingIntent(R.id.tab_saved, cmd(c, "list-saved"));
             if (showCh) v.setTextViewText(R.id.label, s.optInt("chapter", -1) >= 0 ? (s.optInt("chapter") + 1) + " / " + chs.length() : chs.length() + "");
-            if (hasCh) v.setViewVisibility(R.id.upnext, View.VISIBLE);
+            if (showSaved) v.setTextViewText(R.id.label, lib.length() + "");
+            if (hasCh || hasLib) v.setViewVisibility(R.id.upnext, View.VISIBLE);
             // SAVE ALL on Up next: save what plays from now on; while it runs, "STOP 3/12" (a tap stops it)
             JSONArray b = s.optJSONArray("batch");
             boolean running = b != null && b.length() == 2;
-            v.setViewVisibility(R.id.q_dl, has && (running || (!showCh && s.optInt("count") > 1)) ? View.VISIBLE : View.GONE);
+            v.setViewVisibility(R.id.q_dl, has && (running || (showQ && s.optInt("count") > 1)) ? View.VISIBLE : View.GONE);
             v.setTextViewText(R.id.q_dl, running ? "STOP " + b.optInt(0) + "/" + b.optInt(1) : "SAVE ALL");
             v.setTextColor(R.id.q_dl, running ? lighten(accent) : 0x99FFFFFF);
             v.setOnClickPendingIntent(R.id.q_dl, cmd(c, "queue-download"));
@@ -457,6 +468,27 @@ public class Widget extends AppWidgetProvider {
     static PendingIntent rowTemplate(Context c) {
         Intent tpl = new Intent(c, HumService.class).setAction("row");
         return PendingIntent.getForegroundService(c, 7, tpl, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    /** The SAVED list: the songs in Music/hum, newest first; a tap plays them all from that one, offline. */
+    static void saved(Context c, JSONArray lib, Images img, RemoteViews v) {
+        RemoteViews.RemoteCollectionItems.Builder items = new RemoteViews.RemoteCollectionItems.Builder().setHasStableIds(true);
+        for (int k = 0; k < lib.length() && k < SAVED_MAX; k++) {
+            JSONObject t = lib.optJSONObject(k);
+            if (t == null) continue;
+            RemoteViews row = new RemoteViews(c.getPackageName(), R.layout.w_row);
+            String[] ta = feat(t.optString("title"), t.optString("artist"));
+            row.setTextViewText(R.id.row_title, ta[0]);
+            row.setTextViewText(R.id.row_artist, ta[1]);
+            row.setTextViewText(R.id.row_time, time(t.optDouble("duration", 0)));
+            Bitmap th = img.thumb(t.optString("vid", ""));
+            if (th != null) row.setImageViewBitmap(R.id.thumb, th);
+            else row.setImageViewResource(R.id.thumb, R.mipmap.ic_launcher);
+            row.setOnClickFillInIntent(R.id.row, new Intent().putExtra("kind", "play-saved").putExtra("i", t.optInt("i", k)));
+            items.addItem(1000 + k, row);
+        }
+        v.setRemoteAdapter(R.id.queue, items.setViewTypeCount(2).build());
+        v.setPendingIntentTemplate(R.id.queue, rowTemplate(c));
     }
 
     static void queue(Context c, JSONObject s, Images img, RemoteViews v) {

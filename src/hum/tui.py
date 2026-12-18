@@ -441,8 +441,10 @@ class HumApp(App):
             self.dirty.add("now")
         async def lyr():
             if vid not in self.lyrics:
+                from . import download
+                saved = await asyncio.to_thread(download.file_lyrics, vid, self.cfg)   # a saved song: no network
                 try:
-                    self.lyrics[vid] = await asyncio.to_thread(yt.lyrics, vid, m.get("title"), m.get("sub"), m.get("duration"))
+                    self.lyrics[vid] = saved or await asyncio.to_thread(yt.lyrics, vid, m.get("title"), m.get("sub"), m.get("duration"))
                 except Exception:
                     self.lyrics[vid] = dict(synced=None, plain=None)
                 self.dirty.add("now")
@@ -852,6 +854,10 @@ class HumApp(App):
         e = self.saved_rows[ev.option_index]
         if e["start"] is not None and self.st.get("vid") == e["vid"]:
             self.cmd("seek", e["start"], "absolute")       # that mix is playing: just go there
+            return
+        if e["start"] is None:                             # a saved song: the saved songs are the playlist, from it
+            songs = [r for r in self.saved_rows if r["start"] is None]
+            asyncio.create_task(self.play_list([self.saved_play(r) for r in songs], songs.index(e)))
             return
         asyncio.create_task(self.play_alone(self.saved_play(e)))
 

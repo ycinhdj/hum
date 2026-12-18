@@ -159,6 +159,7 @@ public class HumService extends Service {
             String kind = intent.getStringExtra("kind");
             int i = intent.getIntExtra("i", -1);
             if ("download-chapter".equals(kind)) send("{\"cmd\":\"download\",\"kind\":\"chapter\",\"i\":" + i + "}");
+            else if ("play-saved".equals(kind)) send("{\"cmd\":\"play-saved\",\"i\":" + i + "}");
             else {
                 if (kind == null || !(kind.equals("chapter") || kind.equals("loop-chapter"))) kind = "play-index";
                 send("{\"cmd\":\"" + kind + "\",\"i\":" + i + "}");
@@ -178,7 +179,7 @@ public class HumService extends Service {
             // the notification's ⤓ (the chapter playing), or the widget's ring of a chapter under way (its i)
             int i = intent.getIntExtra("i", -1) >= 0 ? intent.getIntExtra("i", -1) : chapterNow;
             send("{\"cmd\":\"download\",\"kind\":\"chapter\",\"i\":" + i + "}");
-        } else if ("list-queue".equals(a) || "list-chapters".equals(a)) {                          // the widget's list tabs
+        } else if ("list-queue".equals(a) || "list-chapters".equals(a) || "list-saved".equals(a)) {                          // the widget's list tabs
             Prefs.setList(this, a.substring(5));
             Widget.updateAll(this);
         }
@@ -464,20 +465,24 @@ public class HumService extends Service {
         StringBuilder sig = new StringBuilder(forVid).append(j.optBoolean("playing")).append(j.optBoolean("autoplay")).append(Widget.loopMode(j)).append(j.optInt("index")).append(j.optInt("count"))
                 .append('⤓').append(j.optString("dl_label")).append(j.optBoolean("saved")).append(j.optJSONArray("saved_ch")).append(j.optBoolean("offline")).append(j.optJSONArray("batch")).append('§').append(j.optInt("chapter", -1)).append('/').append(j.optJSONArray("chapters") == null ? 0 : j.optJSONArray("chapters").length());
         if (q != null) for (int k = 0; k < q.length(); k++) sig.append(q.optJSONObject(k).optString("vid"));
+        JSONArray lib = j.optJSONArray("library");
+        sig.append('♫');
+        if (lib != null) for (int k = 0; k < lib.length(); k++) sig.append(lib.optJSONObject(k).optString("vid"));
         boolean changed = !sig.toString().equals(widgetSig) || jumped;
         boolean newTrack = !widgetSig.startsWith(forVid) || widgetSig.isEmpty();
         widgetSig = sig.toString();
-        fetchThumbs(q);
+        fetchThumbs(q, lib);
         main.removeCallbacks(widgetNow);
         if (newTrack && !forVid.isEmpty()) main.postDelayed(widgetNow, 2500);   // give the new cover a moment to arrive
         else if (changed || SystemClock.elapsedRealtime() - widgetAt > 60000) widgetNow.run();   // progress: once a minute
     }
 
     /** Small rounded covers for the widget's up-next list, cached as files; stale ones are dropped. */
-    void fetchThumbs(JSONArray q) {
-        if (q == null) return;
+    void fetchThumbs(JSONArray q, JSONArray lib) {
+        if (q == null && lib == null) return;
         final Set<String> want = new HashSet<>();
-        for (int k = 1; k < q.length() && k <= Widget.QUEUE_MAX; k++) want.add(q.optJSONObject(k).optString("vid"));
+        if (q != null) for (int k = 1; k < q.length() && k <= Widget.QUEUE_MAX; k++) want.add(q.optJSONObject(k).optString("vid"));
+        if (lib != null) for (int k = 0; k < lib.length() && k < Widget.SAVED_MAX; k++) want.add(lib.optJSONObject(k).optString("vid"));
         new Thread(() -> {
             boolean got = false;
             for (String v : want) {

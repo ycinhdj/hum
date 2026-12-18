@@ -119,6 +119,7 @@ class Daemon:
         self.dl_state = None                               # the download under way: {name, stage, pct, queued}
         self.dl_cancel = {}                                # (vid, i) -> threading.Event: a second tap calls it off
         self.batch = None                                  # the queue download: {k, n, vid, cancel}
+        self._lib = (None, [])                             # the saved songs, and what they were read from
         self.last_next = 0.0                               # ⏭ twice quickly: past the chapters, the next video
 
     # -------------------------------------------------------------- lifecycle
@@ -342,6 +343,20 @@ class Daemon:
         else:
             await self.c.command("playlist-prev", "force")
 
+    def saved_songs(self):
+        """The whole songs in Music/hum, newest first (the widget's SAVED list); re-read only when something changed."""
+        key = (download._mtime(download._index_file()), download._mtime(download.target_dir(self.cfg)))
+        if self._lib[0] != key:
+            self._lib = (key, [e for e in download.library(self.cfg) if e["start"] is None])
+        return self._lib[1]
+
+    async def play_saved(self, i):
+        """A tap on a saved song: the saved songs become the queue, from that one (an offline playlist)."""
+        songs = await asyncio.to_thread(self.saved_songs)
+        if 0 <= i < len(songs):
+            items = [dict(id=e["vid"], title=e["title"], sub=e["artist"], album=e["album"], duration=e["duration"]) for e in songs]
+            await mpv.aplay(self.c, items, i)
+
     async def radio_fill(self, vid):
         """After a song picked on its own (search, history…): queue its radio behind it, once."""
         self.radio_done.add(vid)                           # (autoplay must not add the same radio again)
@@ -465,7 +480,10 @@ class Daemon:
         saved = bool(vid) and download.saved(vid, cfg=self.cfg)          # ✓ for what is in Music/hum already
         saved_ch = [i for i, c in enumerate(chs) if download.saved(vid, c, self.cfg)] if vid else []
         sp = await self.c.get("stream-path", "") if vid else ""
-        return dict(download=d, saved=saved, saved_ch=saved_ch, offline=isinstance(sp, str) and sp.startswith("/"), dl_label=("⤓ " + (f"{d['pct']}%" if d["stage"] == "fetching" else "saving")
+        lib = await asyncio.to_thread(self.saved_songs)
+        return dict(download=d, saved=saved, saved_ch=saved_ch,
+                    library=[dict(i=k, vid=e["vid"], title=e["title"], artist=e["artist"], duration=e["duration"])
+                             for k, e in enumerate(lib[:60])], offline=isinstance(sp, str) and sp.startswith("/"), dl_label=("⤓ " + (f"{d['pct']}%" if d["stage"] == "fetching" else "saving")
                                           + (f" {d['batch'][0]}/{d['batch'][1]}" if d.get("batch") else "")
                                           + (f" +{d['queued']}" if d.get("queued") else "")) if d else "",
                     batch=[self.batch["k"], self.batch["n"]] if self.batch else None,
@@ -549,6 +567,8 @@ class Daemon:
             on = lm == "chapter" and ci == msg["i"]
             for c in chapters.set_mode("off" if on else "chapter", chs, msg["i"]) + ([] if on else chapters.jump(chs, msg["i"])):
                 await self.c.command(*c)
+        elif cmd == "play-saved" and isinstance(msg.get("i"), int):   # a tap on the widget's SAVED list
+            await self.play_saved(msg["i"])
         elif cmd == "play-index" and isinstance(msg.get("i"), int):   # a tap on the widget's queue
             await self.c.command("playlist-play-index", msg["i"])
             await self.c.command("set_property", "pause", False)
