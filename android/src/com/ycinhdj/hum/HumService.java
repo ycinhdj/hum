@@ -170,8 +170,10 @@ public class HumService extends Service {
             send("{\"cmd\":\"loop-chapter\",\"i\":" + chapterNow + "}");
         } else if ("download".equals(a)) {                                                       // the widget's ⤓: the song
             send("{\"cmd\":\"download\",\"kind\":\"song\"}");
-        } else if ("chapter-download".equals(a) && chapterNow >= 0) {                              // the notification's ⤓
-            send("{\"cmd\":\"download\",\"kind\":\"chapter\",\"i\":" + chapterNow + "}");
+        } else if ("chapter-download".equals(a) && (intent.getIntExtra("i", -1) >= 0 || chapterNow >= 0)) {
+            // the notification's ⤓ (the chapter playing), or the widget's ring of a chapter under way (its i)
+            int i = intent.getIntExtra("i", -1) >= 0 ? intent.getIntExtra("i", -1) : chapterNow;
+            send("{\"cmd\":\"download\",\"kind\":\"chapter\",\"i\":" + i + "}");
         } else if ("list-queue".equals(a) || "list-chapters".equals(a)) {                          // the widget's list tabs
             Prefs.setList(this, a.substring(5));
             Widget.updateAll(this);

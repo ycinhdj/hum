@@ -167,6 +167,12 @@ public class Widget extends AppWidgetProvider {
         return PendingIntent.getForegroundService(c, action.hashCode(), i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
+    /** An action about item i (its own PendingIntent: the extra is part of it). */
+    static PendingIntent cmdI(Context c, String action, int i) {
+        Intent it = new Intent(c, HumService.class).setAction(action).putExtra("i", i);
+        return PendingIntent.getForegroundService(c, (action + i).hashCode(), it, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
     static PendingIntent openTermux(Context c) {
         Intent i = c.getPackageManager().getLaunchIntentForPackage("com.termux");
         if (i == null) i = new Intent(Intent.ACTION_MAIN);
@@ -294,7 +300,9 @@ public class Widget extends AppWidgetProvider {
             boolean saved = s.optBoolean("saved");
             boolean fetching = mine && "fetching".equals(d.optString("stage"));
             v.setViewVisibility(R.id.dl_box, has && live ? View.VISIBLE : View.GONE);
-            v.setOnClickPendingIntent(R.id.dl_box, cmd(c, "download"));
+            // a tap on a ring calls off what it shows: a chapter's ring up here is that chapter's, not the song's
+            int dlI = mine ? d.optInt("i", -1) : -1;
+            v.setOnClickPendingIntent(R.id.dl_box, dlI >= 0 ? cmdI(c, "chapter-download", dlI) : cmd(c, "download"));
             v.setImageViewResource(R.id.dl, saved && !mine ? R.drawable.w_check : R.drawable.w_download);
             v.setInt(R.id.dl, "setColorFilter", mine || saved ? lighten(accent) : 0xFFFFFFFF);
             v.setInt(R.id.dl, "setImageAlpha", mine || saved ? 255 : 170);

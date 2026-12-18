@@ -188,6 +188,8 @@ def main(argv=None):
             chapter = dict(chs[i], i=i, n=len(chs))
         elif words:
             raise SystemExit("usage: hum download [chapter [N]]")
+        else:                                              # the whole video: a mix keeps its chapters
+            meta["chapters"] = chapters.parse(c.get("chapter-list"), c.get("duration"))
         print(f"downloading {chapter['title'] if chapter else meta['title']}…", flush=True)
         tty = sys.stdout.isatty()
 
@@ -196,6 +198,7 @@ def main(argv=None):
                 print(f"\r  {stage} {int(pct)}%   ", end="", flush=True)
         path = download.save(vid, meta, chapter, config.load(), progress)
         print(("\r" if tty else "") + "saved", download.where(path) + "      ")
+        c.command("script-message", "hum-saved")           # the player plays it from the file from now on
     elif cmd in ("chapters", "chapter", "loop"):
         chs = chapters.parse(c.get("chapter-list"), c.get("duration"))
         cur = c.get("chapter")

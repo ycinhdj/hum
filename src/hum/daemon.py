@@ -525,6 +525,9 @@ class Daemon:
     def on_message(self, ev):
         """`script-message hum-download song|chapter [i]` from the TUI or the CLI."""
         a = (ev.get("args") or []) if ev.get("event") == "client-message" else []
+        if a and a[0] == "hum-saved":                      # `hum download` saved one by itself: offline knows it now
+            self.spawn(self.publish_offline())
+            self.spawn(self.broadcast())
         if a and a[0] == "hum-download":
             i = a[2] if len(a) > 2 else ""
             self.spawn(self.download(a[1] if len(a) > 1 else "song", int(i) if i.lstrip("-").isdigit() else None, "tui"))
@@ -544,12 +547,15 @@ class Daemon:
                 return await self.tell("no chapter to download", src, error=True)
             chapter = dict(chs[i], i=i, n=len(chs))
         name = chapter["title"] if chapter else m.get("title") or vid
-        key = (vid, chapter["i"] if chapter else -1)
-        if key in self.dl_busy:                            # a second tap on its ⤓ (the ring): call it off
-            self.dl_cancel[key].set()
-            return await self.tell(f"cancelling {name}…", src)
         if not chapter:
             m = dict(m, chapters=await self.chapters())    # a saved mix keeps its chapters
+        key = (vid, chapter["i"] if chapter else -1)       # (no await from here to the add: two quick taps race)
+        if key in self.dl_busy:                            # a second tap on its ⤓ (the ring): call it off
+            d = self.dl_state
+            if d and d.get("vid") == vid and d.get("i") == key[1] and d.get("stage") == "saving":
+                return await self.tell(f"finishing {name}…", src)      # too late: it is being written
+            self.dl_cancel[key].set()
+            return await self.tell(f"cancelling {name}…", src)
         self.dl_busy.add(key)
         cancel = self.dl_cancel[key] = threading.Event()
         await self.tell(f"downloading {name}…", src)

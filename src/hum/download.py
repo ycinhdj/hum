@@ -88,6 +88,9 @@ def source(vid, progress=None, cancel=None):
             info = y.extract_info(yt.watch_url(vid), download=True)
         except Exception as e:                     # yt-dlp wraps what a hook raises
             if cancel is not None and cancel.is_set():
+                for f in glob.glob(paths.cache("downloads", f"{vid}.*")):   # what it fetched so far: up to 160 MB
+                    if f.endswith((".part", ".ytdl")) or ".part-" in f:
+                        os.remove(f)
                 raise Cancelled() from e
             raise
         path = y.prepare_filename(info)
