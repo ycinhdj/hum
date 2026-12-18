@@ -184,7 +184,7 @@ def save(vid, meta, chapter=None, cfg=None, progress=None):
     ext = EXT.get((info.get("acodec") or "").split(".")[0], os.path.splitext(src)[1] if not src.endswith(".webm") else ".opus")
     os.makedirs(dest_dir, exist_ok=True)
     base, n = file_name(channel, name), 1
-    taken = set(idx.values())
+    taken = {f for kk, f in idx.items() if kk != k}   # its own old entry (a deleted file) is no clash
     dest = os.path.join(dest_dir, base + ext)
     while os.path.exists(dest) or os.path.basename(dest) in taken:   # another chapter or song by that name
         n += 1
@@ -227,8 +227,6 @@ def save(vid, meta, chapter=None, cfg=None, progress=None):
     idx = load_index(cfg)                          # (re-read: another download may have finished meanwhile)
     idx[k] = os.path.basename(dest)
     save_index(idx)
-    global _index_cache
-    _index_cache = (0.0, {})
     if shutil.which("termux-media-scan"):          # so music apps see it right away
         subprocess.run(["termux-media-scan", dest], capture_output=True, timeout=30)
     return dest
@@ -284,38 +282,38 @@ def save_index(idx):
     os.replace(tmp, _index_file())
 
 
-_listing = (None, 0.0, 0.0, frozenset())
+_listing = (None, None, frozenset())
+_indexed = (None, {})
+
+
+def _mtime(path):
+    try:
+        return os.stat(path).st_mtime_ns
+    except OSError:
+        return None
 
 
 def present(cfg=None):
-    """File names in the download folder, re-read at most every few seconds and only when it changed."""
+    """File names in the download folder; re-read only when the folder changed (a stat is cheap, a listing less)."""
     global _listing
-    import time
     d = target_dir(cfg)
-    now = time.monotonic()
-    if _listing[0] == d and now - _listing[2] < 3:
-        return _listing[3]
-    try:
-        mtime = os.stat(d).st_mtime
-    except OSError:
+    m = _mtime(d)
+    if m is None:
         return frozenset()
-    if _listing[0] != d or _listing[1] != mtime:
-        _listing = (d, mtime, now, frozenset(os.listdir(d)))
-    else:
-        _listing = (d, mtime, now, _listing[3])
-    return _listing[3]
-
-
-_index_cache = (0.0, {})
+    if _listing[:2] != (d, m):
+        _listing = (d, m, frozenset(os.listdir(d)))
+    return _listing[2]
 
 
 def saved(vid, chapter=None, cfg=None):
-    """Is this video (or this chapter of it) in the download folder? (✓)"""
-    global _index_cache
-    import time
-    if time.monotonic() - _index_cache[0] > 3:
-        _index_cache = (time.monotonic(), load_index(cfg))
-    f = _index_cache[1].get(key(vid, chapter))
+    """Is this video (or this chapter of it) in the download folder? (✓) Fresh in every process: both the
+    index and the listing are re-read as soon as their files change."""
+    global _indexed
+    m = _mtime(_index_file())
+    if m is None or _indexed[0] != m:
+        idx = load_index(cfg)
+        _indexed = (_mtime(_index_file()), idx)
+    f = _indexed[1].get(key(vid, chapter))
     return bool(f) and f in present(cfg)
 
 

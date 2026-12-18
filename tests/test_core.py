@@ -190,11 +190,15 @@ def test_download_index_names_and_no_refetch(tmp_path, monkeypatch):
     monkeypatch.setattr(d, "square_cover", lambda *a: None)
     monkeypatch.setattr(yt, "lyrics", lambda *a: None)
     cfg = {"download_dir": str(tmp_path / "Music")}
+    assert not d.saved("AAAAAAAAAAA", {"start": 0}, cfg)    # asked before: the caches must not keep this answer
     a = d.save("AAAAAAAAAAA", {"title": "Mix A", "sub": "Chan"}, dict(start=0, end=2, title="Intro", i=0, n=2), cfg)
     b = d.save("BBBBBBBBBBB", {"title": "Mix B", "sub": "Chan"}, dict(start=0, end=2, title="Intro", i=0, n=2), cfg)
     assert os.path.basename(a) == "Chan - Intro.opus" and os.path.basename(b) == "Chan - Intro (2).opus"
     assert d.saved("AAAAAAAAAAA", {"start": 0}, cfg) and not d.saved("AAAAAAAAAAA", cfg=cfg)
     assert d.save("AAAAAAAAAAA", {"title": "Mix A", "sub": "Chan"}, dict(start=0, end=2, title="Intro", i=0, n=2), cfg) == a
     assert calls == ["AAAAAAAAAAA", "BBBBBBBBBBB"]          # the second ask for A downloaded nothing
+    os.remove(a)                                            # deleted by hand: saved again under its own name
+    assert not d.saved("AAAAAAAAAAA", {"start": 0}, cfg)
+    assert d.save("AAAAAAAAAAA", {"title": "Mix A", "sub": "Chan"}, dict(start=0, end=2, title="Intro", i=0, n=2), cfg) == a
     os.remove(d._index_file())                              # an old install: the index is rebuilt from the files' links
     assert d.load_index(cfg) == {"AAAAAAAAAAA@0": "Chan - Intro.opus", "BBBBBBBBBBB@0": "Chan - Intro (2).opus"}
