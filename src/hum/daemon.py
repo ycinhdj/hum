@@ -543,16 +543,20 @@ class Daemon:
             if ev:
                 ev.set()
             return await self.tell("stopping the queue download…", src)
+        self.batch = dict(k=0, n=0, cancel=False, vid=None)   # claimed before any await: a double tap is a stop
         vids = []
-        for e in await self.c.get("playlist", []) or []:
+        pl = await self.c.get("playlist", []) or []
+        pos = next((i for i, e in enumerate(pl) if e.get("current")), 0)
+        for e in pl[pos:]:                                 # what plays from now on (UP NEXT), not what was played
             v = yt.vid_of(e.get("filename", ""))
             if v and v not in vids:
                 vids.append(v)
         todo = [v for v in vids if not download.saved(v, cfg=self.cfg)]
         if not todo:
-            return await self.tell("the whole queue is saved already", src, done=True)
-        self.batch = dict(k=0, n=len(todo), cancel=False, vid=None)
-        await self.tell(f"downloading {len(todo)} song{'s' * (len(todo) > 1)} of the queue…", src)
+            self.batch = None
+            return await self.tell("everything up next is saved already", src, done=True)
+        self.batch["n"] = len(todo)
+        await self.tell(f"downloading {len(todo)} song{'s' * (len(todo) > 1)} up next…", src)
         got = failed = 0
         try:
             for k, v in enumerate(todo):
@@ -590,6 +594,8 @@ class Daemon:
         if not chapter and vid == self.vid:
             m = dict(m, chapters=await self.chapters())    # a saved mix keeps its chapters (else: YouTube's info has them)
         key = (vid, chapter["i"] if chapter else -1)       # (no await from here to the add: two quick taps race)
+        if key in self.dl_busy and quiet:                  # the queue reached a song already on its way: leave it be
+            return "busy"
         if key in self.dl_busy:                            # a second tap on its ⤓ (the ring): call it off
             d = self.dl_state
             if d and d.get("vid") == vid and d.get("i") == key[1] and d.get("stage") == "saving":

@@ -913,12 +913,14 @@ class HumApp(App):
         if chs and isinstance(cur, int) and 0 <= cur < len(chs):
             choices.append(("chapter", "⤓ this chapter", f"{cur + 1}. {chapters.clean(chs[cur]['title'])}"))
         choices.append(("song", "⤓ the whole video" if choices else "⤓ this song", title))
-        n = len({yt.vid_of(e.get("filename", "")) for e in self.st.get("playlist") or []} - {None, ""})
+        pl = self.st.get("playlist") or []
+        pos = next((k for k, e in enumerate(pl) if e.get("current")), 0)
+        n = len({yt.vid_of(e.get("filename", "")) for e in pl[pos:]} - {None, ""})   # up next, this one included
         d = self.st.get("download")
         if isinstance(d, dict) and d.get("batch"):
             choices.append(("queue", "■ stop the queue download", f"at {d['batch'][0]} of {d['batch'][1]}"))
         elif n > 1:
-            choices.append(("queue", "⤓ the whole queue", f"{n} songs, the saved ones skipped"))
+            choices.append(("queue", "⤓ everything up next", f"{n} songs from this one on, the saved ones skipped"))
         if len(choices) == 1:
             self.download("song")
             return

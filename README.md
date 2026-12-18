@@ -23,7 +23,7 @@ YouTube music in your terminal. Made on Termux, and it runs on any Linux box wit
 - **Chapters**, for videos that have them (long mixes, albums uploaded as one video): marked on the seek bar, named
   under it, and listed in their own tab (`6` or `c`). Jump to any chapter, or **loop one**: ⟲ cycles chapter → track
   → off. Uploader numbering ("03 - …", "[12:34] …") is stripped from the names. The phone gets them too (see below).
-- **Download** the song, just one chapter, or the whole queue, with ⤓ (or `D`): audio only, YouTube's best stream (usually Opus,
+- **Download** the song, just one chapter, or everything up next, with ⤓ (or `D`): audio only, YouTube's best stream (usually Opus,
   ~150 kbps) as it is, never re-encoded, named "Channel - Song" or "Channel - Chapter" (" (2)" when another one has that name), in the
   phone's **Music/hum** folder (music apps see it right away). Inside: the cover, the track info (a mix's "Song - Artist" chapter is
   tagged as that song by that artist, track 7/18 of the mix) and the lyrics, synced when there are some. While it
@@ -32,8 +32,8 @@ YouTube music in your terminal. Made on Termux, and it runs on any Linux box wit
   download, so the next one from the same mix is instant; a whole mix keeps its chapters.
 - **Offline**: a song you saved plays from Music/hum instead of streaming: it starts at once, costs no data and
   works with no connection (the TUI's bar says `✓ offline`, the widget shows a small pin by the clock). Save a
-  whole album or playlist for the road: queue it, then **⤓ ALL** on the widget's Up next (or `D` › the whole
-  queue, or `hum download queue`); songs already saved are skipped, and a tap on its "■ 3/12" stops it. Set
+  whole album or playlist for the road: queue it, then **SAVE ALL** on the widget's Up next (or `D` › everything
+  up next, or `hum download queue`): what plays from now on, the saved songs skipped; a tap on "STOP 3/12" stops it. Set
   `offline = false` to always stream.
 - **SponsorBlock**: skips the non-music parts of music videos (intros, talking). The lookup sends only a 4-character
   hash prefix, never the video id.
@@ -80,7 +80,7 @@ hum chapter 5 | next | prev  # jump
 hum loop chapter | track | off
 hum download                 # save the song to Music/hum (best audio, cover, tags, lyrics)
 hum download chapter [N]     # just this chapter (or chapter N)
-hum download queue           # every song of the queue (again: stop)
+hum download queue           # every song up next (again: stop)
 hum quit                     # stop the music and the background player
 ```
 
@@ -99,7 +99,7 @@ hum quit                     # stop the music and the background player
 | `P` / `A` | play all / add all from the page |
 | `r` / `R` | radio from the song / autoplay radio on or off |
 | `c` · `L` · `m` | chapters tab · loop: chapter → track → off · jump to the most replayed part |
-| `D` | download: this song, this chapter, or the whole queue |
+| `D` | download: this song, this chapter, or everything up next |
 | chapters: `enter` `l` `d` | play the chapter · loop it (again to stop) · download it; a tap on its ⟲ or ⤓ does the same |
 | queue: `d` `J` `K` `s` `C` | remove · move down / up · shuffle upcoming · clear |
 | `q` / `Q` | close (music keeps playing) / stop everything |

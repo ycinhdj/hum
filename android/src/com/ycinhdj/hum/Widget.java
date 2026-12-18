@@ -359,11 +359,11 @@ public class Widget extends AppWidgetProvider {
             v.setOnClickPendingIntent(R.id.tab_chapters, cmd(c, "list-chapters"));
             if (showCh) v.setTextViewText(R.id.label, s.optInt("chapter", -1) >= 0 ? (s.optInt("chapter") + 1) + " / " + chs.length() : chs.length() + "");
             if (hasCh) v.setViewVisibility(R.id.upnext, View.VISIBLE);
-            // ⤓ ALL on Up next: save the whole queue; while it runs, "■ 3/12" (a tap stops it)
+            // SAVE ALL on Up next: save what plays from now on; while it runs, "STOP 3/12" (a tap stops it)
             JSONArray b = s.optJSONArray("batch");
             boolean running = b != null && b.length() == 2;
             v.setViewVisibility(R.id.q_dl, has && (running || (!showCh && s.optInt("count") > 1)) ? View.VISIBLE : View.GONE);
-            v.setTextViewText(R.id.q_dl, running ? "■ " + b.optInt(0) + "/" + b.optInt(1) : "⤓ ALL");
+            v.setTextViewText(R.id.q_dl, running ? "STOP " + b.optInt(0) + "/" + b.optInt(1) : "SAVE ALL");
             v.setTextColor(R.id.q_dl, running ? lighten(accent) : 0x99FFFFFF);
             v.setOnClickPendingIntent(R.id.q_dl, cmd(c, "queue-download"));
         }
