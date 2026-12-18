@@ -9,7 +9,7 @@ from . import __version__, chapters, config, daemon, mpv, yt
 
 HELP = """\
 hum                       open the player (starts playback daemon if needed)
-hum play [QUERY|URL]      play now (best YouTube Music match, or a link); no argument = resume
+hum play [QUERY|URL]      play now, as a new queue: a song with its radio, a playlist as it is; no argument = resume
 hum add QUERY|URL         add to the end of the queue
 hum next-up QUERY|URL     play after the current track
 hum radio [QUERY|URL]     start a radio (from the current track if no argument)
@@ -120,8 +120,10 @@ def main(argv=None):
         c.command("set_property", "pause", False)
     elif cmd in ("play", "add", "next-up"):
         items = _items(arg)
-        mpv.enqueue(c, items, dict(play="play", add="append", **{"next-up": "next"})[cmd])
-        c.command("set_property", "pause", False) if cmd == "play" else None
+        if cmd == "play":                                  # a fresh queue: a list as it is, one song with its radio
+            mpv.play(c, items, radio=len(items) == 1)
+        else:
+            mpv.enqueue(c, items, dict(add="append", **{"next-up": "next"})[cmd])
         print(("playing " if cmd == "play" else "queued ") + ", ".join(i.get("title") or i["id"] for i in items[:3])
               + (f" (+{len(items) - 3})" if len(items) > 3 else ""))
     elif cmd == "radio":

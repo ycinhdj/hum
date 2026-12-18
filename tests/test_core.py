@@ -236,3 +236,13 @@ def test_tab_strip_fits_a_phone():
         badge, numbers, gap, labels = t.layout_for(w)
         assert sum(map(len, labels)) + len(TABS) * (2 + gap) <= w
     assert t.layout_for(120)[:2] == (True, True)
+
+
+def test_play_is_a_fresh_queue():
+    from hum import mpv
+    songs = [dict(id=c * 11, title=c) for c in "ABC"]
+    cmds = mpv.play_cmds(songs, 2)                         # an album from its third song: the first two stay for ⏮
+    loads = [c for c in cmds if isinstance(c, dict)]
+    assert [l["flags"] for l in loads] == ["replace", "append", "append"]
+    assert cmds[-2:] == [["playlist-play-index", 2], ["set_property", "pause", False]]
+    assert not any(c == ["playlist-play-index", 0] for c in mpv.play_cmds(songs[:1]))

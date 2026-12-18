@@ -59,6 +59,27 @@ def enqueue_cmds(items, mode="append", pos=-1, count=0, ids=()):
     return cmds
 
 
+def play_cmds(items, at=0):
+    """A fresh queue: the items, playing item at (an album from the song picked, the ones before it kept for ⏮)."""
+    cmds = enqueue_cmds(items, "replace")
+    if at:
+        cmds.append(["playlist-play-index", at])
+    return cmds + [["set_property", "pause", False]]
+
+
+async def aplay(c, items, at=0, radio=False):
+    """Play items as the new queue; radio: one song picked on its own, so its radio follows it (the daemon)."""
+    await c.run(play_cmds(items, at))
+    if radio and items:
+        await c.command("script-message", "hum-radio", items[0]["id"])
+
+
+def play(c, items, at=0, radio=False):
+    c.run(play_cmds(items, at))
+    if radio and items:
+        c.command("script-message", "hum-radio", items[0]["id"])
+
+
 async def aenqueue(c, items, mode):
     """enqueue_cmds for the async client (reads the current position first)."""
     pos, count = await c.get("playlist-pos", -1), await c.get("playlist-count", 0)

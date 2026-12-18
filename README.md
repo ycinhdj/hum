@@ -95,7 +95,7 @@ hum quit                     # stop the music and the background player
 | `+` `-` | volume |
 | `/` | search (`ctrl+t` switches YouTube Music / YouTube) |
 | `tab`, `1`–`7` | search · queue · now · lyrics · history · chapters · saved |
-| `enter` | play now (or open an album, artist or playlist) |
+| `enter` | play now, as a new queue: a song with its radio behind it, or (in an album or playlist) that list from this song; on an album, artist or playlist: open it |
 | `n` / `a` | play next / add to the queue (works on albums and playlists too) |
 | `P` / `A` | play all / add all from the page |
 | `r` / `R` | radio from the song / autoplay radio on or off |

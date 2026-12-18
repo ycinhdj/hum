@@ -565,8 +565,10 @@ class HumApp(App):
         try:
             if yt.is_link(q):
                 kind, v = await asyncio.to_thread(yt.resolve, q)
+                if isinstance(v, dict) and kind != "video":
+                    v.setdefault("kind", kind)                 # a playlist link: its songs are its queue
                 if kind == "video":
-                    await self.enqueue([v], "play")
+                    await self.play_alone(v)
                     self.query_one("#browse-head", Static).update(Text(f"playing {v.get('title')}", "grey50"))
                     return
             else:
@@ -645,18 +647,33 @@ class HumApp(App):
     def results_selected(self, ev):
         it = self.rows[ev.option_index]
         if it:
-            self.activate(it)
+            self.activate(it, from_view=True)
 
     @on(OptionList.OptionSelected, "#history-list")
     def history_selected(self, ev):
         self.activate(self.hist_rows[ev.option_index])
 
-    def activate(self, it):
+    def activate(self, it, from_view=False):
+        """enter on an item: a song from an album or a playlist plays that list as the queue, from it; a song on
+        its own (a search, history, an artist's page) starts a fresh queue: the song, then its radio."""
         t = it.get("type", "video")
-        if t == "video":
-            asyncio.create_task(self.enqueue([it], "play"))
-        else:
+        if t != "video":
             self.open_item(it)
+            return
+        if from_view and (self.view or {}).get("kind") in ("album", "playlist"):
+            songs = self.playable()
+            at = next((k for k, x in enumerate(songs) if x is it), None)
+            if at is not None:
+                asyncio.create_task(self.play_list(songs, at))
+                return
+        asyncio.create_task(self.play_alone(it))
+
+    async def play_alone(self, it):
+        await mpv.aplay(self.c, [it], radio=True)
+        self.notify(f"{it.get('title') or it['id']} · its radio follows", timeout=2)
+
+    async def play_list(self, songs, at):
+        await mpv.aplay(self.c, songs, at)
 
     @work(exclusive=True, group="browse")
     async def open_item(self, it):
@@ -664,6 +681,7 @@ class HumApp(App):
         fn = dict(album=yt.album, artist=yt.artist, playlist=yt.playlist, channel=yt.channel)[it["type"]]
         try:
             v = await asyncio.to_thread(fn, it["id"])
+            v.setdefault("kind", it["type"])
         except Exception as e:
             self.notify(f"could not open: {e}", severity="error")
             self.fill_browse(self.query_one("#results", OptionList).highlighted)
@@ -833,7 +851,7 @@ class HumApp(App):
         if e["start"] is not None and self.st.get("vid") == e["vid"]:
             self.cmd("seek", e["start"], "absolute")       # that mix is playing: just go there
             return
-        asyncio.create_task(self.enqueue([self.saved_play(e)], "play"))
+        asyncio.create_task(self.play_alone(self.saved_play(e)))
 
     def saved_key(self, key, i):
         from . import download

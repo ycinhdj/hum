@@ -321,6 +321,22 @@ class Daemon:
             await mpv.aenqueue(self.c, fresh, "append")
             await self.c.command("show-text", f"radio: +{len(fresh)}")
 
+    async def radio_fill(self, vid):
+        """After a song picked on its own (search, history…): queue its radio behind it, once."""
+        self.radio_done.add(vid)                           # (autoplay must not add the same radio again)
+        try:
+            items = await asyncio.to_thread(yt.radio, vid)
+        except Exception as e:
+            print("hum daemon: radio failed:", e, flush=True)
+            return
+        pl = await self.c.get("playlist", []) or []
+        if yt.vid_of((pl[-1] if pl else {}).get("filename", "")) != vid and vid not in {yt.vid_of(e.get("filename", "")) for e in pl}:
+            return                                         # the queue moved on meanwhile: leave it be
+        have = {yt.vid_of(e.get("filename", "")) for e in pl}
+        fresh = [i for i in items if i["id"] not in have]
+        if fresh:
+            await mpv.aenqueue(self.c, fresh, "append")
+
     # -------------------------------------------------------------- android companion app (real media session)
     def on_chapter(self, _, i):
         self.spawn(self.chapter_changed(i))
@@ -528,6 +544,8 @@ class Daemon:
     def on_message(self, ev):
         """`script-message hum-download song|chapter [i]` from the TUI or the CLI."""
         a = (ev.get("args") or []) if ev.get("event") == "client-message" else []
+        if a and a[0] == "hum-radio" and len(a) > 1:    # a song played on its own: its radio becomes the queue
+            self.spawn(self.radio_fill(a[1]))
         if a and a[0] == "hum-saved":                      # `hum download` saved one by itself: offline knows it now
             self.spawn(self.publish_offline())
             self.spawn(self.broadcast())
