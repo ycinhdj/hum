@@ -217,6 +217,22 @@ def save(vid, meta, chapter=None, cfg=None, progress=None):
     return dest
 
 
+_saved = (None, 0.0, frozenset())
+
+
+def saved_names(cfg=None):
+    """The names (no extension) already in the download folder; re-read only when the folder changes."""
+    global _saved
+    d = target_dir(cfg)
+    try:
+        mtime = os.stat(d).st_mtime
+    except OSError:
+        return frozenset()
+    if _saved[0] != d or _saved[1] != mtime:
+        _saved = (d, mtime, frozenset(os.path.splitext(f)[0] for f in os.listdir(d)))
+    return _saved[2]
+
+
 def where(path):
     """The saved path as a person would say it: Music/hum/… on the phone."""
     shared = os.path.realpath(os.path.expanduser("~/storage/shared"))

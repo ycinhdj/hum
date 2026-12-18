@@ -11,9 +11,15 @@
             </TextView>
             <TextView android:id="@+id/artist" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Massive Attack" android:textColor="#FFE650A0" android:textSize="13sp" android:singleLine="true" android:ellipsize="end" />
                 <TextView android:id="@+id/album" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Mezzanine" android:textColor="#99FFFFFF" android:textSize="12sp" android:singleLine="true" android:ellipsize="end" />
-            </LinearLayout>
         </LinearLayout>
-        <ProgressBar android:id="@+id/progress" style="@android:style/Widget.ProgressBar.Horizontal" android:layout_width="match_parent" android:layout_height="4dp" android:layout_marginTop="14dp" android:max="1000" android:progress="350" android:progressDrawable="@drawable/w_progress" />
+            <ImageView android:id="@+id/dl" android:layout_width="44dp" android:layout_height="44dp" android:padding="12dp" android:src="@drawable/w_download" android:layout_gravity="center_vertical" android:background="?android:attr/selectableItemBackgroundBorderless" android:contentDescription="Download this song" />
+        </LinearLayout>
+        <!-- elapsed (ticks by itself) | playback bar | total -->
+        <LinearLayout android:layout_width="match_parent" android:layout_height="20dp" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginStart="0dp" android:layout_marginEnd="0dp" android:layout_marginTop="12dp">
+            <Chronometer android:id="@+id/elapsed" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#D9FFFFFF" android:textSize="11sp" android:fontFeatureSettings="tnum" />
+            <ProgressBar android:id="@+id/progress" style="@android:style/Widget.ProgressBar.Horizontal" android:layout_width="0dp" android:layout_weight="1" android:layout_height="3dp" android:layout_marginStart="8dp" android:layout_marginEnd="8dp" android:max="1000" android:progress="350" android:progressDrawable="@drawable/w_progress" />
+            <TextView android:id="@+id/total" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#A6FFFFFF" android:textSize="11sp" android:fontFeatureSettings="tnum" />
+        </LinearLayout>
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center" android:layout_marginTop="8dp">
             <ImageView android:id="@+id/auto" android:layout_width="44dp" android:layout_height="44dp" android:padding="11dp" android:src="@drawable/w_auto" android:alpha="0.9" android:background="?android:attr/selectableItemBackgroundBorderless" />
             <FrameLayout android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />

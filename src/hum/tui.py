@@ -843,12 +843,15 @@ class HumApp(App):
         tw = max((len(fmt(c["start"])) for c in chs), default=4)
         d = self.st.get("download")
         saving = d.get("i", -1) if isinstance(d, dict) and d.get("vid") == self.st.get("vid") else -1
+        from . import download
+        names, chan = download.saved_names(self.cfg), (self.meta.get(self.st.get("vid")) or {}).get("sub") or ""
         opts = []
         for i, c in enumerate(chs):
             now = i == cur
             lit = now and looping
             opts.append(Option(Text.assemble(
-                (" ⟲ ", "bold " + acc if lit else "grey50"), (" ⤓  ", "bold " + acc if i == saving else "grey50"),
+                (" ⟲ ", "bold " + acc if lit else "grey50"), (" ✓  " if i != saving and download.file_name(chan, c["title"]) in names else " ⤓  ",
+                 "bold " + acc if i == saving else acc if download.file_name(chan, c["title"]) in names else "grey50"),
                 ("▶ " if now else "  ", "bold " + acc),
                 (f"{i + 1:>{w}}  ", "grey85" if now else "grey58"), (f"{fmt(c['start']):>{tw}}  ", "grey85" if now else "grey58"),
                 (c["title"], "bold " + acc if now else ""), (f"  {fmt(c['end'] - c['start'])}", "grey85" if now else "grey50"),
@@ -885,6 +888,12 @@ class HumApp(App):
         if not isinstance(d, dict):
             return ""
         return "⤓ " + (f"{d.get('pct', 0)}%" if d.get("stage") == "fetching" else "saving") + (f" +{d['queued']}" if d.get("queued") else "")
+
+    def song_saved(self):
+        """Is the song playing in Music/hum already? (the now view's ⤓ turns into ✓)"""
+        from . import download
+        m = self.meta.get(self.st.get("vid")) or {}
+        return bool(m.get("title")) and download.file_name(m.get("sub") or "", m["title"]) in download.saved_names(self.cfg)
 
     def download(self, kind, i=None):
         """Ask the daemon to save the song or chapter i to Music/hum (it reports back via hum-status)."""

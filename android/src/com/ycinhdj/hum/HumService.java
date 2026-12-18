@@ -65,6 +65,8 @@ public class HumService extends Service {
     volatile OutputStream out;
     volatile String pending;                               // a tap that came before the link was up (widget cold start)
     String widgetSig = "";
+    long clockBase = 0;
+    double clockPos = -1;
     long widgetAt = 0;
     final Runnable widgetNow = () -> { widgetAt = SystemClock.elapsedRealtime(); Widget.updateAll(this); };
     volatile boolean running = true;
@@ -436,16 +438,24 @@ public class HumService extends Service {
 
     /** Save the state for the widget and redraw it when something it shows changed (not on every heartbeat). */
     void widget(JSONObject j, String forVid) {
+        long now = SystemClock.elapsedRealtime();
         try {
             j.put("connected", true);
+            j.put("at", now);                              // the widget's clock counts from here
         } catch (Exception ignored) {
         }
         Widget.save(this, j);
+        // the clock's start: redraw when it jumps (a seek, a chapter loop wrapping), not as it runs
+        long base = now - (long) (j.optDouble("position", 0) * 1000);
+        double pos = j.optDouble("position", 0);
+        boolean jumped = j.optBoolean("playing") ? Math.abs(base - clockBase) > 2500 : Math.abs(pos - clockPos) > 1;  // paused: a seek
+        clockBase = base;
+        clockPos = pos;
         JSONArray q = j.optJSONArray("queue");
         StringBuilder sig = new StringBuilder(forVid).append(j.optBoolean("playing")).append(j.optBoolean("autoplay")).append(Widget.loopMode(j)).append(j.optInt("index")).append(j.optInt("count"))
-                .append('⤓').append(j.optString("dl_label")).append('§').append(j.optInt("chapter", -1)).append('/').append(j.optJSONArray("chapters") == null ? 0 : j.optJSONArray("chapters").length());
+                .append('⤓').append(j.optString("dl_label")).append(j.optBoolean("saved")).append(j.optJSONArray("saved_ch")).append('§').append(j.optInt("chapter", -1)).append('/').append(j.optJSONArray("chapters") == null ? 0 : j.optJSONArray("chapters").length());
         if (q != null) for (int k = 0; k < q.length(); k++) sig.append(q.optJSONObject(k).optString("vid"));
-        boolean changed = !sig.toString().equals(widgetSig);
+        boolean changed = !sig.toString().equals(widgetSig) || jumped;
         boolean newTrack = !widgetSig.startsWith(forVid) || widgetSig.isEmpty();
         widgetSig = sig.toString();
         fetchThumbs(q);

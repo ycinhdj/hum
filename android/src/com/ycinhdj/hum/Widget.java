@@ -17,7 +17,10 @@ import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.os.Build;
+import java.util.HashSet;
+import java.util.Set;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.util.SizeF;
 import android.view.View;
 import android.widget.RemoteViews;
@@ -218,8 +221,8 @@ public class Widget extends AppWidgetProvider {
     static int variant(Context c, JSONObject s, int layout, int widthDp) {
         int text;                                          // the text column's width in dp, per layout
         float ts, as;                                      // title and artist sizes in sp
-        if (layout == R.layout.w_full) { text = widthDp - 116; ts = 16; as = 13; }
-        else if (layout == R.layout.w_card) { text = widthDp - 122; ts = 17; as = 13; }
+        if (layout == R.layout.w_full) { text = widthDp - 160; ts = 16; as = 13; }      // the song's ⤓ takes 44dp
+        else if (layout == R.layout.w_card) { text = widthDp - 166; ts = 17; as = 13; }
         else if (layout == R.layout.w_strip) { text = widthDp - 202; ts = 14; as = 12; }
         else if (layout == R.layout.w_square) { text = widthDp - 78; ts = 15; as = 12; }
         else return layout;
@@ -267,6 +270,23 @@ public class Widget extends AppWidgetProvider {
             if (Build.VERSION.SDK_INT >= 31) {
                 v.setColorStateList(R.id.progress, "setProgressTintList", ColorStateList.valueOf(accent));
             }
+            // elapsed | total: a Chronometer counts by itself, so no update a second is needed. Its base is when
+            // the song would have started: the state's arrival time ("at") minus the position it carried.
+            long now = SystemClock.elapsedRealtime(), at = s.optLong("at", 0);
+            long base = (playing && at > 0 && at <= now ? at : now) - (long) (pos * 1000);
+            v.setChronometer(R.id.elapsed, base, null, playing);
+            v.setViewVisibility(R.id.elapsed, has ? View.VISIBLE : View.INVISIBLE);
+            v.setTextViewText(R.id.total, has ? time(dur) : "");
+
+            // ⤓ this song, by its name (not by the list: it is about what plays); ✓ once it is saved
+            JSONObject d = s.optJSONObject("download");
+            boolean mine = d != null && d.optString("vid").equals(s.optString("vid")) && d.optInt("i", -1) < 0;
+            boolean saved = s.optBoolean("saved");
+            v.setViewVisibility(R.id.dl, has && live ? View.VISIBLE : View.GONE);
+            v.setOnClickPendingIntent(R.id.dl, cmd(c, "download"));
+            v.setImageViewResource(R.id.dl, saved && !mine ? R.drawable.w_check : R.drawable.w_download);
+            v.setInt(R.id.dl, "setColorFilter", mine || saved ? lighten(accent) : 0xFFFFFFFF);
+            v.setInt(R.id.dl, "setImageAlpha", mine || saved ? 255 : 170);
         }
 
         // images
@@ -303,12 +323,10 @@ public class Widget extends AppWidgetProvider {
             else queue(c, s, img, v);
             // the list's tabs: UP NEXT | CHAPTERS (only when the video has chapters); the counter follows the list
             v.setViewVisibility(R.id.tab_chapters, hasCh ? View.VISIBLE : View.GONE);
-            v.setTextColor(R.id.tab_queue, showCh ? 0x66FFFFFF : 0xCCFFFFFF);
-            v.setTextColor(R.id.tab_chapters, showCh ? 0xCCFFFFFF : 0x66FFFFFF);
+            v.setTextColor(R.id.tab_queue, showCh ? 0x80FFFFFF : 0xCCFFFFFF);
+            v.setTextColor(R.id.tab_chapters, showCh ? 0xCCFFFFFF : 0x80FFFFFF);
             v.setOnClickPendingIntent(R.id.tab_queue, cmd(c, "list-queue"));
             v.setOnClickPendingIntent(R.id.tab_chapters, cmd(c, "list-chapters"));
-            v.setViewVisibility(R.id.dl, has ? View.VISIBLE : View.GONE);   // ⤓ the song (a chapter: its row's ⤓)
-            v.setOnClickPendingIntent(R.id.dl, cmd(c, "download"));
             if (showCh) v.setTextViewText(R.id.label, s.optInt("chapter", -1) >= 0 ? (s.optInt("chapter") + 1) + " / " + chs.length() : chs.length() + "");
             // a download under way: a thin line under what is being saved (this song up here, a chapter in its row)
             JSONObject d = s.optJSONObject("download");
@@ -319,8 +337,6 @@ public class Widget extends AppWidgetProvider {
                 v.setProgressBar(R.id.dl_prog, 100, d.optInt("pct"), false);
                 if (Build.VERSION.SDK_INT >= 31) v.setColorStateList(R.id.dl_prog, "setProgressTintList", ColorStateList.valueOf(lighten(accent)));
             }
-            v.setInt(R.id.dl, "setColorFilter", d == null ? 0xFFFFFFFF : lighten(accent));
-            v.setInt(R.id.dl, "setImageAlpha", d == null ? 150 : 255);
             if (hasCh) v.setViewVisibility(R.id.upnext, View.VISIBLE);
         }
         return v;
@@ -360,6 +376,9 @@ public class Widget extends AppWidgetProvider {
         boolean looping = loopMode(s).equals("chapter");
         int lit = lighten(accent);
         JSONObject dl = s.optJSONObject("download");       // the chapter being saved, if any: a line under its name
+        Set<Integer> savedCh = new HashSet<>();               // chapters already in Music/hum: ✓
+        JSONArray sc = s.optJSONArray("saved_ch");
+        for (int k = 0; sc != null && k < sc.length(); k++) savedCh.add(sc.optInt(k));
         RemoteViews.RemoteCollectionItems.Builder items = new RemoteViews.RemoteCollectionItems.Builder().setHasStableIds(true);
         int from = Math.max(0, Math.min(cur - 2, chs.length() - CHAPTERS_MAX)), n = 0;
         for (int k = from; k < chs.length() && n < CHAPTERS_MAX; k++, n++) {
@@ -388,8 +407,10 @@ public class Widget extends AppWidgetProvider {
             row.setOnClickFillInIntent(R.id.row_loop, new Intent().putExtra("kind", "loop-chapter").putExtra("i", k));
             row.setOnClickFillInIntent(R.id.row_dl, new Intent().putExtra("kind", "download-chapter").putExtra("i", k));
             boolean saving = dl != null && dl.optInt("i", -1) == k && dl.optString("vid").equals(s.optString("vid"));
-            row.setInt(R.id.row_dl, "setImageAlpha", saving ? 255 : 80);
-            row.setInt(R.id.row_dl, "setColorFilter", saving ? lit : 0xFFFFFFFF);
+            boolean done = !saving && savedCh.contains(k);
+            row.setImageViewResource(R.id.row_dl, done ? R.drawable.w_check : R.drawable.w_download);
+            row.setInt(R.id.row_dl, "setImageAlpha", saving || done ? 255 : 80);
+            row.setInt(R.id.row_dl, "setColorFilter", saving || done ? lit : 0xFFFFFFFF);
             row.setViewVisibility(R.id.row_prog, saving ? View.VISIBLE : View.GONE);
             if (saving) {
                 row.setProgressBar(R.id.row_prog, 100, dl.optInt("pct"), false);

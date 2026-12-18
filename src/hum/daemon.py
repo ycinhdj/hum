@@ -419,7 +419,10 @@ class Daemon:
         pos = await self.c.get("time-pos", 0) if vid else 0
         chs, ci, lm = await self.loop_info()
         d = self.dl_state
-        return dict(download=d, dl_label=("⤓ " + (f"{d['pct']}%" if d["stage"] == "fetching" else "saving")
+        names = download.saved_names(self.cfg) if vid else frozenset()     # ✓ for what is in Music/hum already
+        saved = bool(vid) and download.file_name(m.get("sub") or "", m.get("title") or "") in names
+        saved_ch = [i for i, c in enumerate(chs) if download.file_name(m.get("sub") or "", c["title"]) in names] if vid else []
+        return dict(download=d, saved=saved, saved_ch=saved_ch, dl_label=("⤓ " + (f"{d['pct']}%" if d["stage"] == "fetching" else "saving")
                                           + (f" +{d['queued']}" if d.get("queued") else "")) if d else "",
                     chapters=chs, chapter=ci, loop_mode=lm, chapter_label=chapters.label(chs, ci),
                     loop_a=await self.c.get("ab-loop-a", "no") if lm == "chapter" else None,
