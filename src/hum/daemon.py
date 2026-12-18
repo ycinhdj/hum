@@ -257,9 +257,19 @@ class Daemon:
             await asyncio.sleep(1.5)
             if self.c.closed.is_set() or await self.c.get("playlist", None) != []:
                 return
+        pos = await self.c.get("playlist-pos", -1)
+        if pl and (pos is None or pos < 0):
+            # quitting, mpv first lets go of the current track (playlist-pos -1), then empties the list: keep the
+            # saved spot unless a queue with nothing playing outlives that (it ran out)
+            await asyncio.sleep(1.5)
+            if self.c.closed.is_set():
+                return
+            pos = await self.c.get("playlist-pos", -1)
+            if pos is not None and pos >= 0:
+                return                                     # (playing again: the observer saves that)
         meta = await self.c.get(mpv.META, {}) or {}
         ids = [yt.vid_of(e.get("filename", "")) for e in pl]
-        state = dict(pos=await self.c.get("playlist-pos", -1), time=await self.c.get("time-pos", 0) or 0,
+        state = dict(pos=pos, time=await self.c.get("time-pos", 0) or 0,
                      items=[dict(id=v, **(meta.get(v) or {})) for v in ids if v])
         tmp = paths.state("queue.json.tmp")
         with open(tmp, "w") as f:
