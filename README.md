@@ -110,7 +110,7 @@ The mouse works too: click tabs, rows and the seek bar; click the chapter name t
 
 ## Android companion app
 
-<p align="center"><img src="docs/widget.png" alt="the hum widget: Intro by The xx, the controls and what comes next" width="360">&nbsp;&nbsp;<img src="docs/widget-chapters.png" alt="the hum widget on its Chapters tab: a long mix at chapter 14 of 40, each chapter with its start time and a loop button" width="360"></p>
+<p align="center"><img src="docs/widget.png" alt="the hum widget: All The Stars by Kendrick Lamar and SZA, saved (its ✓) and playing offline (the pin by the clock), the time played and the total, and Up next saving the queue (STOP 1/41)" width="360">&nbsp;&nbsp;<img src="docs/widget-chapters.png" alt="the hum widget on its Chapters tab: a long mix at chapter 14 of 40, each chapter with its start time and a loop button" width="360"></p>
 <p align="center"><img src="docs/android-card.png" alt="hum as the Android media card: cover, seek bar, and the ∞ autoplay and ⟲ repeat buttons" width="460"></p>
 
 **The widget** changes with its size. At 1×1 it shows the cover with a play button. At 2×2 the cover fills it, with the
