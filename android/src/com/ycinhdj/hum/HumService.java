@@ -72,10 +72,12 @@ public class HumService extends Service {
     volatile boolean running = true;
     Thread link;
 
-    String vid = "", artUrl = "", title = "hum", artist = "", album = "";
+    volatile String vid = "";                              // (read by the cover threads)
+    String artUrl = "", title = "hum", artist = "", album = "";
     long duration = 0;
     boolean playing = false;
     Bitmap art;
+    final Object coverLock = new Object();
 
     AudioManager audio;
     boolean devicesSeen;                                   // the first callback lists what is already there
@@ -417,7 +419,10 @@ public class HumService extends Service {
                     if (b == null) return;
                     int side = Math.min(b.getWidth(), b.getHeight());   // video thumbs are 16:9: keep the square middle
                     final Bitmap sq = Bitmap.createBitmap(b, (b.getWidth() - side) / 2, (b.getHeight() - side) / 2, side, side);
-                    Widget.saveCover(this, sq);
+                    synchronized (coverLock) {          // the widget's cover files: only for the song still playing
+                        if (!forVid.equals(vid)) return;    // (a ⏭ then ⏮: the skipped song's cover arrives late)
+                        Widget.saveCover(this, sq);
+                    }
                     main.post(() -> {
                         if (!forVid.equals(vid)) return;
                         main.removeCallbacks(widgetNow);
