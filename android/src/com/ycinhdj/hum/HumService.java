@@ -69,6 +69,27 @@ public class HumService extends Service {
     double clockPos = -1;
     long widgetAt = 0;
     final Runnable widgetNow = () -> { widgetAt = SystemClock.elapsedRealtime(); Widget.updateAll(this); };
+    long lyricAt;
+
+    /** A new lyric line: into the widget's state, and on screen (only while it is on, at most every 2 s). */
+    void lyric(String line, String forVid) {
+        if (!forVid.equals(vid)) return;
+        try {
+            JSONObject st = Widget.load(this);
+            if (line.equals(st.optString("lyric"))) return;
+            st.put("lyric", line);
+            Widget.save(this, st);
+        } catch (Exception e) {
+            return;
+        }
+        android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+        if (pm != null && !pm.isInteractive()) return;     // the next redraw (screen on) shows it
+        long now = SystemClock.elapsedRealtime(), wait = Math.max(0, lyricAt + 2000 - now);
+        main.removeCallbacks(lyricNow);
+        main.postDelayed(lyricNow, wait);
+    }
+
+    final Runnable lyricNow = () -> { lyricAt = SystemClock.elapsedRealtime(); Widget.updateAll(this); };
     volatile boolean running = true;
     Thread link;
 
@@ -202,6 +223,10 @@ public class HumService extends Service {
                 String line;
                 while ((line = in.readLine()) != null) {
                     final JSONObject j = new JSONObject(line);
+                    if (j.has("lyric")) {                  // the line being sung: the widget's lyric line only
+                        main.post(() -> lyric(j.optString("lyric"), j.optString("vid")));
+                        continue;
+                    }
                     if (j.has("toast")) {                  // download news: a toast, not a new state
                         final String t = j.optString("toast");
                         main.post(() -> android.widget.Toast.makeText(this, "hum: " + t, android.widget.Toast.LENGTH_SHORT).show());

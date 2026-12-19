@@ -10,6 +10,7 @@ The daemon exits when mpv does (`hum quit`).
 from __future__ import annotations
 
 import asyncio
+import bisect
 import fcntl
 import json
 import os
@@ -121,6 +122,8 @@ class Daemon:
         self.batch = None                                  # the queue download: {k, n, vid, cancel}
         self._lib = (None, [])                             # the saved songs, and what they were read from
         self.last_next = 0.0
+        self.lyr = {}                                      # vid -> ([ms], [line]): its timed lyrics, for the widget
+        self.lyr_line = None                               # the line on the widget now
         self.swapping = None                               # the song being reloaded from its saved file
         self.sleep = None                                  # the sleep timer: {"at": monotonic deadline} or {"song": vid}                               # ⏭ twice quickly: past the chapters, the next video
 
@@ -235,9 +238,33 @@ class Daemon:
             self.spawn(self.notify())
             self.spawn(self.broadcast())
 
+    async def load_lyrics(self, vid, meta):
+        """The song's timed lyrics, for the widget's line: from its saved file (offline), else as the TUI gets them."""
+        lyr = await asyncio.to_thread(download.file_lyrics, vid, self.cfg)
+        if not lyr:
+            try:
+                lyr = await asyncio.to_thread(yt.lyrics, vid, meta.get("title"), meta.get("sub"), meta.get("duration"))
+            except Exception:
+                lyr = None
+        lines = (lyr or {}).get("synced") or []
+        self.lyr[vid] = ([ms for ms, _ in lines], [x for _, x in lines])
+        if len(self.lyr) > 50:
+            self.lyr.pop(next(iter(self.lyr)))
+
+    def lyric_at(self, t):
+        """The lyric line at t seconds ("" before the first one, and for songs without timed lyrics)."""
+        ms, lines = self.lyr.get(self.vid) or ([], [])
+        i = bisect.bisect_right(ms, t * 1000 + 300) - 1       # (a hair early: it reads as sung)
+        return lines[i] if 0 <= i < len(lines) and lines[i] != "♪" else ""
+
     def on_time(self, _, t):
         if t is None or not self.vid:
             return
+        if self.companions and self.cfg.get("widget_lyrics", True):     # the widget's line of the lyrics
+            line = self.lyric_at(t)
+            if line != self.lyr_line:
+                self.lyr_line = line
+                self.spawn(self.push(dict(lyric=line, vid=self.vid)))
         if int(t // 15) != self.card_step and not self.companions:   # move the fallback notification's progress
             self.card_step = int(t // 15)
             self.spawn(self.notify())
@@ -317,6 +344,8 @@ class Daemon:
                 pass
         with open(paths.state("history.jsonl"), "a") as f:
             f.write(json.dumps(dict(id=vid, t=int(time.time()), **meta), ensure_ascii=False) + "\n")
+        if self.cfg.get("widget_lyrics", True) and vid not in self.lyr:
+            self.spawn(self.load_lyrics(vid, meta))
         if self.cfg["sponsorblock"] and vid not in self.skips:
             self.skips[vid] = await asyncio.to_thread(yt.sponsor_segments, vid)
 
@@ -565,7 +594,7 @@ class Daemon:
         saved_ch = [i for i, c in enumerate(chs) if download.saved(vid, c, self.cfg)] if vid else []
         sp = await self.c.get("stream-path", "") if vid else ""
         lib = await asyncio.to_thread(self.saved_songs)
-        return dict(download=d, saved=saved, saved_ch=saved_ch, sleep=self.sleep_label(),
+        return dict(download=d, saved=saved, saved_ch=saved_ch, sleep=self.sleep_label(), lyric=self.lyr_line or "",
                     library=[dict(i=k, vid=e["vid"], title=e["title"], artist=e["artist"], duration=e["duration"])
                              for k, e in enumerate(lib[:60])], offline=isinstance(sp, str) and sp.startswith("/"), dl_label=("⤓ " + (f"{d['pct']}%" if d["stage"] == "fetching" else "saving")
                                           + (f" {d['batch'][0]}/{d['batch'][1]}" if d.get("batch") else "")
@@ -835,6 +864,16 @@ class Daemon:
         self.dl_state = state
         self.spawn(self.c.command("set_property", "user-data/hum/download", state or False))
         self.spawn(self.broadcast())
+
+    async def push(self, msg):
+        """A small message to the companion apps (not a whole state): the lyric line, a toast."""
+        line = (json.dumps(msg, ensure_ascii=False) + "\n").encode()
+        for w in list(self.companions):
+            try:
+                w.write(line)
+                await w.drain()
+            except Exception:
+                self.companions.discard(w)
 
     async def tell(self, text, src, error=False, done=False):
         """The TUI hears every download message (script-message hum-status); the phone shows a toast when the

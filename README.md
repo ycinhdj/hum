@@ -32,6 +32,8 @@ YouTube music in your terminal. Made on Termux, and it runs on any Linux box wit
   download, so the next one from the same mix is instant; a whole mix keeps its chapters.
 - **⏭ / ⏮ by chapter** in a long mix, everywhere (the widget, the media card, a headset, the TUI, `hum next`): ⏭ twice
   quickly goes on to the next video; while a chapter loops, the loop moves along. `chapter_skip = false` to turn it off.
+- **Lyrics on the widget**: the line being sung, under the clock, for songs with timed lyrics (from the saved file when
+  there is one, so offline too). `widget_lyrics = false` turns it off.
 - **Sleep timer**: tap the total time on the widget (or `z` in the TUI, `hum sleep 30`) for 15 → 30 → 60 minutes →
   the end of this song → off. It shows as a moon and the minutes left ("☾ 29m" in the TUI); a timed stop fades out over 15 s, pauses, and puts the volume back.
 - **hum wrapped**: your year in music from what hum played: hours, top songs, artists and mixes, your busiest

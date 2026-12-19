@@ -296,6 +296,13 @@ public class Widget extends AppWidgetProvider {
             v.setTextColor(R.id.total, !sleep.isEmpty() ? lighten(accent) : 0xA6FFFFFF);
             v.setTextViewCompoundDrawablesRelative(R.id.total, !sleep.isEmpty() ? R.drawable.w_sleep : 0, 0, 0, 0);
             v.setOnClickPendingIntent(R.id.total, cmd(c, "sleep"));
+            // the line of the lyrics being sung (timed lyrics only), between the clock and the list
+            String lyr = has ? s.optString("lyric", "") : "";
+            if (layout == R.layout.w_full) {
+                v.setViewVisibility(R.id.lyric, lyr.isEmpty() ? View.GONE : View.VISIBLE);
+                v.setTextViewText(R.id.lyric, lyr);
+                v.setTextColor(R.id.lyric, lighten(accent));
+            }
             // playing the saved copy from Music/hum, not the stream: a small pin before the clock
             boolean off = has && s.optBoolean("offline");
             v.setViewVisibility(R.id.offline, off ? View.VISIBLE : View.GONE);
