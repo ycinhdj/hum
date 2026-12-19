@@ -273,3 +273,18 @@ def test_wrapped(tmp_path):
     assert [m["title"] for m in s["mixes"]] == ["Mix"]          # a long video: a mix, not a top song
     assert {"Z", "W"} <= {a["name"] for a in s["top_artists"]}   # "Z and W": two artists
     assert wrapped.summary(2020, str(h)) is None
+
+
+def test_wrapped_measured(tmp_path):
+    import json as _json
+    from hum import wrapped
+    h = tmp_path / "history.jsonl"
+    t0 = 1797467129
+    rows = [dict(id="AAAAAAAAAAA", t=t0, title="A", sub="X", duration=200),
+            dict(end="AAAAAAAAAAA", t=t0, secs=50),          # paused most of the hour: 50 s played
+            dict(id="BBBBBBBBBBB", t=t0 + 3600, title="B", sub="Y", duration=180),
+            dict(end="BBBBBBBBBBB", t=t0 + 3600, secs=10),   # a skip
+            dict(end="BBBBBBBBBBB", t=t0 + 3600, secs=30)]   # ... then more after a restart: 40 s
+    h.write_text("\n".join(_json.dumps(r) for r in rows) + "\n")
+    s = wrapped.summary(2026, str(h))
+    assert s["secs"] == 90 and s["plays"] == 2

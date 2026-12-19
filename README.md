@@ -39,7 +39,8 @@ YouTube music in your terminal. Made on Termux, and it runs on any Linux box wit
 - **Sleep timer**: tap the total time on the widget (or `z` in the TUI, `hum sleep 30`) for 15 → 30 → 60 minutes →
   the end of this song → off. It shows as a moon and the minutes left ("☾ 29m" in the TUI); a timed stop fades out over 15 s, pauses, and puts the volume back.
 - **hum wrapped**: your year in music from what hum played: hours, top songs, artists and mixes, your busiest
-  day and hour (`hum wrapped`; `--card` draws a picture to share, in Pictures).
+  day and hour (`hum wrapped`; `--card` draws a picture to share, in Pictures). Only the time a song really
+  played counts: paused time is left out.
 - **Offline**: a song you saved plays from Music/hum instead of streaming (the one playing moves to its file as
   soon as it is saved, at the same spot): it starts at once, costs no data and
   works with no connection (the TUI's bar says `✓ offline`, the widget shows a small pin by the clock). Save a

@@ -122,6 +122,7 @@ class Daemon:
         self.batch = None                                  # the queue download: {k, n, vid, cancel}
         self._lib = (None, [])                             # the saved songs, and what they were read from
         self.last_next = 0.0
+        self.listen = None                                 # the play going on: {id, t, secs, last}
         self.restored = None                               # the song a restart came back on
         self.even = False                                  # even volume (a dynaudnorm filter) on
         self.lyr = {}                                      # vid -> ([ms], [line]): its timed lyrics, for the widget
@@ -179,6 +180,7 @@ class Daemon:
         self.cleanup()
 
     def cleanup(self):
+        self.flush_listen()
         if self.has_api:
             subprocess.run(["termux-notification-remove", NOTE_ID], timeout=10)
         try:
@@ -207,6 +209,8 @@ class Daemon:
                 self.spawn(self.sleep_changed())
             else:                                          # skipped by hand: the timer is about the new one
                 self.sleep["song"] = vid
+        if vid != self.vid:
+            self.flush_listen()                            # the last play ended
         if vid != self.vid:                               # a chapter loop belongs to its video: never trap the next one
             for cmd in chapters.set_mode("off")[:3]:
                 self.spawn(self.c.command(*cmd))
@@ -260,9 +264,26 @@ class Daemon:
         i = bisect.bisect_right(ms, t * 1000 + 300) - 1       # (a hair early: it reads as sung)
         return lines[i] if 0 <= i < len(lines) and lines[i] != "♪" else ""
 
+    def flush_listen(self):
+        """How long the last play really played (paused and skipped-over time left out), for hum wrapped:
+        a line {"end": vid, "t": the play's start, "secs": n} after its history line."""
+        p, self.listen = self.listen, None
+        if not p or p["secs"] < 1:
+            return
+        try:
+            with open(paths.state("history.jsonl"), "a") as f:
+                f.write(json.dumps(dict(end=p["id"], t=p["t"], secs=int(p["secs"]))) + "\n")
+        except OSError:
+            pass
+
     def on_time(self, _, t):
         if t is None or not self.vid:
             return
+        p = self.listen                                    # the seconds that played: time-pos moving on by itself
+        if p and p["id"] == self.vid:                      # (it stands still while paused; a seek is a jump)
+            if p["last"] is not None and 0 < t - p["last"] < 2:
+                p["secs"] += t - p["last"]
+            p["last"] = t
         if self.companions and self.cfg.get("widget_lyrics", True):     # the widget's line of the lyrics
             line = self.lyric_at(t)
             if line != self.lyr_line:
@@ -347,11 +368,23 @@ class Daemon:
                 self.spawn(self.notify())
             except Exception:
                 pass
+        start = int(time.time())
         if vid == self.restored:
             self.restored = None                           # (the song the player came back on: already in history)
+            for line in reversed(_tail(paths.state("history.jsonl"), 20)):   # its listening adds to that play
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if r.get("id") == vid and r.get("t"):
+                    start = r["t"]
+                    break
         else:
             with open(paths.state("history.jsonl"), "a") as f:
-                f.write(json.dumps(dict(id=vid, t=int(time.time()), **meta), ensure_ascii=False) + "\n")
+                f.write(json.dumps(dict(id=vid, t=start, **meta), ensure_ascii=False) + "\n")
+        if vid == self.vid:
+            self.flush_listen()
+            self.listen = dict(id=vid, t=start, secs=0.0, last=None)
         if self.cfg.get("widget_lyrics", True) and self.companions and vid not in self.lyr:
             self.spawn(self.load_lyrics(vid, meta))
         if self.cfg["sponsorblock"] and vid not in self.skips:

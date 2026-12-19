@@ -1,7 +1,8 @@
 """hum wrapped: the year in what you played, from history.jsonl (every track that started, with its metadata).
 
-Listening time is estimated: a play lasts until the next one starts, at most the song's length; under 30 s it was
-a skip (or a restart of the player) and does not count as a play."""
+Listening time: the seconds that really played ({"end": vid, "t": start, "secs": n} lines the player writes when a
+play ends; paused time is left out). Older history has none: there a play lasts until the next one starts, at most
+the song's length. Under 30 s it was a skip and does not count as a play."""
 import collections
 import datetime as dt
 import json
@@ -26,6 +27,10 @@ def plays(year=None, path=None):
                     continue
     except FileNotFoundError:
         return []
+    heard = collections.Counter()                  # (vid, start) -> the seconds that played
+    for r in rows:
+        if r.get("end") and r.get("t"):
+            heard[(r["end"], r["t"])] += r.get("secs") or 0
     rows = [r for r in rows if r.get("id") and r.get("t")]
     rows.sort(key=lambda r: r["t"])
     out = []
@@ -38,6 +43,8 @@ def plays(year=None, path=None):
             secs = min(secs, dur)
         else:
             secs = min(secs, 600)
+        if (r["id"], r["t"]) in heard:                   # measured: the seconds that played
+            secs = heard[(r["id"], r["t"])]
         if secs < MIN_PLAY:
             continue
         when = dt.datetime.fromtimestamp(r["t"])
