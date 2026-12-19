@@ -1070,7 +1070,9 @@ class Daemon:
 
 
 def _report(t):
-    if not t.cancelled() and t.exception():
+    if t.cancelled() or isinstance(t.exception(), mpv.MpvError) and "went away" in str(t.exception()):
+        return                                             # (mpv quitting: the jobs still running just stop)
+    if t.exception():
         import traceback
         traceback.print_exception(t.exception(), file=sys.stdout)
         sys.stdout.flush()
