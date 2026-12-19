@@ -18,6 +18,7 @@ from textual import events
 from textual.widget import Widget
 
 from . import chapters, art
+from .fmt import clock
 
 WHITE = (245, 245, 248)
 SOFT = (196, 196, 206)
@@ -25,13 +26,6 @@ DIM = (140, 140, 152)
 FAINT = (92, 92, 104)
 BASE = (16, 16, 22)
 SPARK = " ▁▂▃▄▅▆▇█"
-
-
-def fmt(t):
-    if t is None:
-        return "--:--"
-    t = int(t)
-    return f"{t // 3600}:{t // 60 % 60:02d}:{t % 60:02d}" if t >= 3600 else f"{t // 60}:{t % 60:02d}"
 
 
 def _mix(a, b, t=0.5):
@@ -62,14 +56,6 @@ class Canvas:
                 for dx, (ch, fg, bg) in enumerate(row):
                     if 0 <= x0 + dx < self.w:
                         self.cells[y][x0 + dx] = [ch, fg, bg, False]
-
-    def pixels(self, x0, y0, grid):
-        for dy, row in enumerate(grid):
-            y = y0 + dy
-            if 0 <= y < self.h:
-                for dx, (t, b) in enumerate(row):
-                    if 0 <= x0 + dx < self.w:
-                        self.cells[y][x0 + dx] = ["▀", t, b, False]
 
     def fill(self, x0, y0, w, color):
         for x in range(max(0, x0), min(self.w, x0 + w)):
@@ -224,8 +210,8 @@ class Stage(Widget):
             cv.text(tx + i, y, "●" if i == knob and dur else ("┃" if i in chap else "━"), WHITE if i == knob else col)
         self.hits.append(("seek", y - 1, y + 1, tx, tx + tw))
         y += 1
-        cv.text(tx, y, fmt(pos), SOFT)
-        right = "-" + fmt(max(0, dur - (pos or 0))) if dur else "--:--"
+        cv.text(tx, y, clock(pos), SOFT)
+        right = "-" + clock(max(0, dur - (pos or 0))) if dur else "--:--"
         cv.text(tx + tw - cell_len(right), y, right, SOFT)
         cl = st.get("chapter-list") or []
         ch = st.get("chapter")
@@ -291,7 +277,7 @@ class Stage(Widget):
         self.hits.append(("seek", h - 1, h, 2, 2 + bw))
         area = h - 1 - top - 2                             # keep the source credit's row free
         lyr = a.lyrics.get(vid)
-        tw = min(w - 6, 72)
+        tw = max(8, min(w - 6, 72))                       # (a very narrow terminal: still wrap)
         if lyr is None:
             cv.center(top + area // 2, "looking for lyrics…", DIM)
             return

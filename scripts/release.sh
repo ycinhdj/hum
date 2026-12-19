@@ -9,5 +9,5 @@ v=${1:?usage: scripts/release.sh X.Y.Z}
 sed -i "s/^__version__ = \".*\"/__version__ = \"$v\"/" src/hum/__init__.py
 git commit -qam "release $v"
 git tag -a "v$v" -m "hum $v"
-git push -q origin HEAD "v$v"
+git push -q --atomic origin HEAD:main "v$v"      # both or neither: a tag never goes out without its commit on main
 echo "pushed v$v: watch it with  gh run watch"

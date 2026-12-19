@@ -116,7 +116,8 @@ public class WidgetSettings extends Activity {
 
     /** Redraw the preview from the real widget layout; push to the home screen when `widgets`. */
     void refresh(boolean widgets) {
-        RemoteViews rv = Widget.build(this, Widget.load(this), new Widget.Images(this), R.layout.w_card, 320);
+        org.json.JSONObject st = Widget.load(this);
+        RemoteViews rv = Widget.build(this, st, new Widget.Images(this, st.optString("vid", "")), R.layout.w_card, 320);
         preview.removeAllViews();
         View v = rv.apply(this, preview);
         preview.addView(v);

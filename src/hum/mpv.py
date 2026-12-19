@@ -91,8 +91,7 @@ def enqueue(c, items, mode):
 
 
 def _ids(playlist):
-    from .yt import vid_of
-    return [vid_of(e.get("filename", "")) for e in playlist or []]
+    return [yt.vid_of(e.get("filename", "")) for e in playlist or []]
 
 
 def _wire(cmd, rid):

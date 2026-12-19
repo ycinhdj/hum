@@ -9,7 +9,6 @@ All functions block: callers run them in a worker thread.
 from __future__ import annotations
 
 import concurrent.futures as cf
-import difflib
 import hashlib
 import json
 import os
@@ -283,8 +282,7 @@ def media(vid):
                chapters=[dict(start=round(float(c["start_time"]), 2), end=round(float(c["end_time"]), 2), title=str(c.get("title") or ""))
                          for c in (j.get("chapters") or []) if c.get("end_time") is not None],
                heatmap=[round(float(h.get("value", 0)), 3) for h in (j.get("heatmap") or [])])
-    with open(f, "w") as fh:
-        json.dump(out, fh)
+    paths.write_json(f, out)
     return out
 
 
@@ -412,6 +410,5 @@ def lyrics(id=None, title=None, artist=None, duration=None):
     if out is None:
         out = dict(synced=None, plain=plain, source=source)
     if f and (out.get("synced") or out.get("plain") or out.get("instrumental")):
-        with open(f, "w") as fh:
-            json.dump(out, fh)
+        paths.write_json(f, out)
     return out

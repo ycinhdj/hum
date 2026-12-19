@@ -288,3 +288,30 @@ def test_wrapped_measured(tmp_path):
     h.write_text("\n".join(_json.dumps(r) for r in rows) + "\n")
     s = wrapped.summary(2026, str(h))
     assert s["secs"] == 90 and s["plays"] == 2
+
+
+def test_tail_and_atomic_json(tmp_path):
+    from hum import paths
+    f = tmp_path / "h.jsonl"
+    f.write_text("".join(f'{{"n": {k}}}\n' for k in range(5000)))
+    last = paths.tail(str(f), 3, block=100)                 # (blocks smaller than the lines asked for)
+    assert [l.strip() for l in last] == ['{"n": 4997}', '{"n": 4998}', '{"n": 4999}']
+    assert paths.tail(str(tmp_path / "none"), 3) == []
+    paths.write_json(str(tmp_path / "x.json"), {"a": 1})
+    assert (tmp_path / "x.json").read_text() == '{"a": 1}' and not list(tmp_path.glob("*.tmp"))
+
+
+def test_cover_lookup_not_retried_offline(monkeypatch, tmp_path):
+    from hum import art
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    calls = []
+
+    def down(*a, **k):
+        calls.append(1)
+        raise OSError("offline")
+    monkeypatch.setattr(art.urllib.request, "urlopen", down)
+    art._missed.clear(), art._best.clear()
+    assert art.fetch("ZZZZZZZZZZZ") is None
+    n = len(calls)
+    assert art.fetch("ZZZZZZZZZZZ") is None and art.best_url("ZZZZZZZZZZZ").endswith("mqdefault.jpg")
+    assert len(calls) == n                                   # no second round of requests within 2 minutes

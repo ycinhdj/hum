@@ -99,8 +99,7 @@ def source(vid, progress=None, cancel=None):
     keep["file"] = os.path.basename(path)          # the one this info describes
     keep["chapters"] = [dict(start=c.get("start_time") or 0, end=c.get("end_time") or 0, title=c.get("title") or "")
                         for c in info.get("chapters") or []]
-    with open(info_f, "w") as fh:
-        json.dump(keep, fh)
+    paths.write_json(info_f, keep)
     prune()
     return path, keep
 
@@ -186,7 +185,7 @@ def save(vid, meta, chapter=None, cfg=None, progress=None, cancel=None):
     progress(stage, pct); cancel: a threading.Event that stops it (raises Cancelled) until the file is written."""
     if not shutil.which("ffmpeg"):
         raise RuntimeError("downloads need ffmpeg (pkg install ffmpeg, or your distro's ffmpeg)")
-    idx = load_index(cfg)
+    idx = index(cfg)
     k = key(vid, chapter)
     dest_dir = target_dir(cfg)
     if idx.get(k) and os.path.exists(os.path.join(dest_dir, idx[k])):   # already there: no download at all
@@ -225,10 +224,10 @@ def save(vid, meta, chapter=None, cfg=None, progress=None, cancel=None):
         if meta.get("album") or info.get("album"):
             tags["album"] = meta.get("album") or info.get("album")
         url = yt.watch_url(vid)
-        for n, c in enumerate(meta.get("chapters") or info.get("chapters") or [], 1):   # a mix keeps its chapters (players and hum read them)
+        for j, c in enumerate(meta.get("chapters") or info.get("chapters") or [], 1):   # a mix keeps its chapters (players and hum read them)
             t = c["start"]
-            tags[f"CHAPTER{n:03d}"] = f"{int(t // 3600):02d}:{int(t // 60 % 60):02d}:{t % 60:06.3f}"
-            tags[f"CHAPTER{n:03d}NAME"] = c["title"]
+            tags[f"CHAPTER{j:03d}"] = f"{int(t // 3600):02d}:{int(t // 60 % 60):02d}:{t % 60:06.3f}"
+            tags[f"CHAPTER{j:03d}NAME"] = c["title"]
         look = (tags["title"], artist, info.get("duration") or meta.get("duration"), vid)
     if year:
         tags["date"] = year
@@ -249,7 +248,7 @@ def save(vid, meta, chapter=None, cfg=None, progress=None, cancel=None):
             raise RuntimeError((r.stderr or "ffmpeg failed").strip().splitlines()[-1])
         tag(out, tags, square_cover(vid, meta.get("thumb")), lyrics)
         shutil.move(out, dest)
-    idx = load_index(cfg)                          # (re-read: another download may have finished meanwhile)
+    idx = dict(load_index(cfg))                    # (re-read: another download may have finished meanwhile)
     idx[k] = os.path.basename(dest)
     save_index(idx)
     if shutil.which("termux-media-scan"):          # so music apps see it right away
@@ -301,19 +300,28 @@ def load_index(cfg=None):
 
 
 def save_index(idx):
-    tmp = _index_file() + ".tmp"
-    with open(tmp, "w") as fh:
-        json.dump(idx, fh, ensure_ascii=False)
-    os.replace(tmp, _index_file())
+    paths.write_json(_index_file(), idx)
 
 
 _listing = (None, None, frozenset())
 _indexed = (None, {})
 
 
-def _mtime(path):
+def index(cfg=None):
+    """load_index, read again only when downloads.json changed (every lookup goes through here). Don't modify it."""
+    global _indexed
+    m = _stamp(_index_file())
+    if m is None or _indexed[0] != m:
+        idx = load_index(cfg)
+        _indexed = (_stamp(_index_file()), idx)
+    return _indexed[1]
+
+
+def _stamp(path):
+    """What tells a file apart from its last version: a save is a new file (rename), so its inode changes."""
     try:
-        return os.stat(path).st_mtime_ns
+        st = os.stat(path)
+        return (path, st.st_ino, st.st_mtime_ns, st.st_size)
     except OSError:
         return None
 
@@ -322,7 +330,7 @@ def present(cfg=None):
     """File names in the download folder; re-read only when the folder changed (a stat is cheap, a listing less)."""
     global _listing
     d = target_dir(cfg)
-    m = _mtime(d)
+    m = _stamp(d)
     if m is None:
         return frozenset()
     if _listing[:2] != (d, m):
@@ -333,12 +341,7 @@ def present(cfg=None):
 def saved(vid, chapter=None, cfg=None):
     """Is this video (or this chapter of it) in the download folder? (✓) Fresh in every process: both the
     index and the listing are re-read as soon as their files change."""
-    global _indexed
-    m = _mtime(_index_file())
-    if m is None or _indexed[0] != m:
-        idx = load_index(cfg)
-        _indexed = (_mtime(_index_file()), idx)
-    f = _indexed[1].get(key(vid, chapter))
+    f = index(cfg).get(key(vid, chapter))
     return bool(f) and f in present(cfg)
 
 
@@ -346,7 +349,7 @@ def offline(cfg=None):
     """{video id: path} of whole videos saved here, for mpv to play instead of the stream."""
     d = target_dir(cfg)
     names = present(cfg)
-    return {k: os.path.join(d, f) for k, f in load_index(cfg).items() if "@" not in k and f in names}
+    return {k: os.path.join(d, f) for k, f in index(cfg).items() if "@" not in k and f in names}
 
 
 _tags = {}
@@ -391,11 +394,7 @@ def file_lyrics(vid, cfg=None):
         return None
     if not text.strip():
         return None
-    synced = []
-    for line in text.splitlines():
-        mt = re.match(r"\[(\d+):(\d+(?:\.\d+)?)\](.*)", line)
-        if mt:
-            synced.append([int((int(mt.group(1)) * 60 + float(mt.group(2))) * 1000), mt.group(3).strip() or "♪"])
+    synced = yt.lrc_lines(text)                    # (the LRC hum wrote: [mm:ss.xx]line)
     if synced and len(synced) >= len([l for l in text.splitlines() if l.strip()]) // 2:
         return dict(synced=synced, plain=None, source="the saved file")
     return dict(synced=None, plain=text, source="the saved file")
@@ -407,7 +406,7 @@ def library(cfg=None):
     d = target_dir(cfg)
     names = present(cfg)
     out = []
-    for k, f in load_index(cfg).items():
+    for k, f in index(cfg).items():
         if f not in names:
             continue
         path = os.path.join(d, f)
@@ -426,7 +425,7 @@ def library(cfg=None):
 
 def delete(key, cfg=None):
     """Remove a saved file and its entry (its ⤓ comes back, and it streams again)."""
-    idx = load_index(cfg)
+    idx = dict(load_index(cfg))
     f = idx.pop(key, None)
     if f:
         try:
@@ -434,8 +433,11 @@ def delete(key, cfg=None):
         except FileNotFoundError:
             pass
         save_index(idx)
-        if shutil.which("termux-media-scan"):      # so music apps forget it too
-            subprocess.run(["termux-media-scan", os.path.join(target_dir(cfg), f)], capture_output=True, timeout=30)
+        if shutil.which("termux-media-scan"):      # so music apps forget it too (gone already: a failure is fine)
+            try:
+                subprocess.run(["termux-media-scan", os.path.join(target_dir(cfg), f)], capture_output=True, timeout=30)
+            except (OSError, subprocess.SubprocessError):
+                pass
     return f
 
 

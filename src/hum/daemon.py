@@ -52,8 +52,8 @@ def saved_volume(default):
         return default
 
 
-COMPANION = "user-data/hum/companion"
-NOTE_ID = os.environ.get("HUM_NOTIFICATION_ID", "hum")    # the Termux:API notification (another id for tests)                     # true while the Android companion app is connected
+COMPANION = "user-data/hum/companion"                     # true while the Android companion app is connected
+NOTE_ID = os.environ.get("HUM_NOTIFICATION_ID", "hum")    # the Termux:API notification (another id for tests)
 
 
 def wake_companion():
@@ -113,6 +113,7 @@ class Daemon:
         self.accents = {}
         self.paused_at = time.monotonic()
         self.companions = set()                            # connected Android companion apps (stream writers)
+        self.caps = {}                                     # writer -> what that app said it understands (hello)
         self.duration = None
         self.restoring = False
         self.dl_lock = asyncio.Lock()                      # one download at a time
@@ -121,14 +122,16 @@ class Daemon:
         self.dl_cancel = {}                                # (vid, i) -> threading.Event: a second tap calls it off
         self.batch = None                                  # the queue download: {k, n, vid, cancel}
         self._lib = (None, [])                             # the saved songs, and what they were read from
-        self.last_next = 0.0
+        self.last_next = 0.0                               # ⏭ twice quickly: past the chapters, the next video
         self.listen = None                                 # the play going on: {id, t, secs, last}
         self.restored = None                               # the song a restart came back on
         self.even = False                                  # even volume (a dynaudnorm filter) on
         self.lyr = {}                                      # vid -> ([ms], [line]): its timed lyrics, for the widget
         self.lyr_line = None                               # the line on the widget now
         self.swapping = None                               # the song being reloaded from its saved file
-        self.sleep = None                                  # the sleep timer: {"at": monotonic deadline} or {"song": vid}                               # ⏭ twice quickly: past the chapters, the next video
+        self.sleep = None                                  # the sleep timer: {"at": monotonic deadline} or {"song": vid}
+        self.fading = False                                # the sleep timer's fade: its volumes are not the user's
+        self.bcast = None                                  # the state broadcast on its way (bursts become one)
 
     # -------------------------------------------------------------- lifecycle
     async def run(self):
@@ -209,10 +212,11 @@ class Daemon:
                 self.spawn(self.sleep_changed())
             else:                                          # skipped by hand: the timer is about the new one
                 self.sleep["song"] = vid
+        if self.restored and vid and vid != self.restored:
+            self.restored = None                           # the restart's song never started: nothing to skip
         if vid != self.vid:
             self.flush_listen()                            # the last play ended
-        if vid != self.vid:                               # a chapter loop belongs to its video: never trap the next one
-            for cmd in chapters.set_mode("off")[:3]:
+            for cmd in chapters.set_mode("off")[:3]:       # a chapter loop belongs to its video: never trap the next one
                 self.spawn(self.c.command(*cmd))
         self.vid = vid
         if self.vid:
@@ -234,7 +238,7 @@ class Daemon:
         self.update_wakelock()
 
     def on_volume(self, _, v):
-        if v is not None:
+        if v is not None and not self.fading:
             with open(paths.state("volume"), "w") as f:
                 f.write(str(int(v)))
 
@@ -288,7 +292,7 @@ class Daemon:
             line = self.lyric_at(t)
             if line != self.lyr_line:
                 self.lyr_line = line
-                self.spawn(self.push(dict(lyric=line, vid=self.vid)))
+                self.spawn(self.push(dict(lyric=line, vid=self.vid), need="lyrics"))
         if int(t // 15) != self.card_step and not self.companions:   # move the fallback notification's progress
             self.card_step = int(t // 15)
             self.spawn(self.notify())
@@ -325,10 +329,7 @@ class Daemon:
         ids = [yt.vid_of(e.get("filename", "")) for e in pl]
         state = dict(pos=pos, time=await self.c.get("time-pos", 0) or 0,
                      items=[dict(id=v, **(meta.get(v) or {})) for v in ids if v])
-        tmp = paths.state("queue.json.tmp")
-        with open(tmp, "w") as f:
-            json.dump(state, f, ensure_ascii=False)
-        os.replace(tmp, paths.state("queue.json"))
+        paths.write_json(paths.state("queue.json"), state)
 
     async def restore(self):
         """Reload the last queue, paused at the same spot."""
@@ -371,11 +372,7 @@ class Daemon:
         start = int(time.time())
         if vid == self.restored:
             self.restored = None                           # (the song the player came back on: already in history)
-            for line in reversed(_tail(paths.state("history.jsonl"), 20)):   # its listening adds to that play
-                try:
-                    r = json.loads(line)
-                except ValueError:
-                    continue
+            for r in reversed(_history(20)):               # its listening adds to that play
                 if r.get("id") == vid and r.get("t"):
                     start = r["t"]
                     break
@@ -410,7 +407,7 @@ class Daemon:
             return
         pl = await self.c.get("playlist", [])
         have = {yt.vid_of(e.get("filename", "")) for e in pl}
-        recent = {json.loads(l).get("id") for l in _tail(paths.state("history.jsonl"), 60)}
+        recent = {h.get("id") for h in _history(120)}       # (half of the lines are listening times)
         fresh = [i for i in items if i["id"] not in have and i["id"] not in recent][: self.cfg["radio_batch"]]
         if fresh:
             await mpv.aenqueue(self.c, fresh, "append")
@@ -512,28 +509,35 @@ class Daemon:
         if self.sleep is not mine:
             return
         vol = await self.c.get("volume", 50) or 50
-        for k in range(15, 0, -1):
-            if self.sleep is not mine:
-                await self.c.command("set_property", "volume", vol)
-                return
-            await self.c.command("set_property", "volume", vol * k / 15)
-            await asyncio.sleep(1)
-        await self.c.command("set_property", "pause", True)
-        await self.c.command("set_property", "volume", vol)
+        self.fading = True
+        try:
+            for k in range(15, 0, -1):
+                if self.sleep is not mine:
+                    return
+                await self.c.command("set_property", "volume", vol * k / 15)
+                await asyncio.sleep(1)
+            await self.c.command("set_property", "pause", True)
+        finally:
+            await self.c.command("set_property", "volume", vol)
+            await asyncio.sleep(0.2)                       # (its volume event comes back first)
+            self.fading = False
         self.sleep = None
         print("hum daemon: sleep timer: paused", flush=True)
         self.spawn(self.sleep_changed())
 
     def saved_songs(self):
         """The whole songs in Music/hum, newest first (the widget's SAVED list); re-read only when something changed."""
-        key = (download._mtime(download._index_file()), download._mtime(download.target_dir(self.cfg)))
+        key = (download._stamp(download._index_file()), download._stamp(download.target_dir(self.cfg)))
         if self._lib[0] != key:
             self._lib = (key, [e for e in download.library(self.cfg) if e["start"] is None])
         return self._lib[1]
 
-    async def play_saved(self, i):
-        """A tap on a saved song: the saved songs become the queue, from that one (an offline playlist)."""
+    async def play_saved(self, i, vid=None):
+        """A tap on a saved song: the saved songs become the queue, from that one (an offline playlist).
+        vid: the song on the tapped row (a save since the widget drew it shifts the list: go by the song)."""
         songs = await asyncio.to_thread(self.saved_songs)
+        if vid and not (0 <= i < len(songs) and songs[i]["vid"] == vid):
+            i = next((k for k, e in enumerate(songs) if e["vid"] == vid), -1)
         if 0 <= i < len(songs):
             items = [dict(id=e["vid"], title=e["title"], sub=e["artist"], album=e["album"], duration=e["duration"]) for e in songs]
             await mpv.aplay(self.c, items, i)
@@ -638,10 +642,11 @@ class Daemon:
         """The playlist from the current track on, for the widget: [{i, vid, title, artist, duration, thumb}]."""
         pl = await self.c.get("playlist", []) or []
         pos = next((i for i, e in enumerate(pl) if e.get("current")), -1)
+        meta = await self.c.get(mpv.META, {}) or {}       # (one request, not one per row)
         out = []
         for i in range(max(pos, 0), min(len(pl), max(pos, 0) + window)):
             vid = yt.vid_of(pl[i].get("filename", "")) or ""
-            m = await self.meta(vid) if vid else {}
+            m = meta.get(vid) or {}
             out.append(dict(i=i, vid=vid, title=m.get("title") or pl[i].get("title") or vid, artist=m.get("sub", ""),
                             duration=m.get("duration") or 0, thumb=f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg" if vid else ""))
         return pos, len(pl), out
@@ -680,15 +685,19 @@ class Daemon:
                     loop=await self.c.get("loop-file", "no") == "inf" or isinstance(await self.c.get("ab-loop-a", "no"), (int, float)), art=await self.cover_url(vid, m.get("thumb")) if vid else "", web_art=(await asyncio.to_thread(art.best_url, vid, m.get("thumb")) if vid else ""))
 
     async def broadcast(self):
+        """Send the companions the whole state. Events come in bursts (a new track: path, playlist-pos, duration,
+        chapters…): the calls within 50 ms share one state, built once."""
         if not self.companions:
             return
-        line = (json.dumps(await self.state_msg(), ensure_ascii=False) + "\n").encode()
-        for w in list(self.companions):
-            try:
-                w.write(line)
-                await w.drain()
-            except Exception:
-                self.companions.discard(w)
+        if self.bcast is None or self.bcast.done():
+            self.bcast = asyncio.ensure_future(self._broadcast())
+        await asyncio.shield(self.bcast)
+
+    async def _broadcast(self):
+        await asyncio.sleep(0.05)
+        msg = await self.state_msg()
+        msg["lyric"] = self.lyr_line or ""                 # (the newest line: building the state took a moment)
+        await self.push(msg)
 
     async def companion_conn(self, reader, writer):
         self.companions.add(writer)
@@ -705,11 +714,15 @@ class Daemon:
                     msg = json.loads(line)
                 except ValueError:
                     continue
+                if msg.get("cmd") == "hello":              # the app says what it understands
+                    self.caps[writer] = msg
+                    continue
                 await self.companion_cmd(msg)
         except Exception:
             pass
         finally:
             self.companions.discard(writer)
+            self.caps.pop(writer, None)
             writer.close()
             print("hum daemon: companion gone", flush=True)
             if not self.companions and not self.c.closed.is_set():
@@ -753,9 +766,17 @@ class Daemon:
         elif cmd == "sleep":                               # a tap on the widget's total time: cycle the sleep timer
             await self.set_sleep(str(msg.get("arg") or "cycle"))
         elif cmd == "play-saved" and isinstance(msg.get("i"), int):   # a tap on the widget's SAVED list
-            await self.play_saved(msg["i"])
+            await self.play_saved(msg["i"], msg.get("vid"))
         elif cmd == "play-index" and isinstance(msg.get("i"), int):   # a tap on the widget's queue
-            await self.c.command("playlist-play-index", msg["i"])
+            i, vid = msg["i"], msg.get("vid")
+            if vid:                                        # the queue may have changed since the widget drew it
+                ids = mpv._ids(await self.c.get("playlist", []))
+                if not (0 <= i < len(ids) and ids[i] == vid):
+                    pos = await self.c.get("playlist-pos", 0) or 0
+                    i = next((k for k in range(len(ids)) if ids[k] == vid and k >= pos), ids.index(vid) if vid in ids else -1)
+                if i < 0:
+                    return
+            await self.c.command("playlist-play-index", i)
             await self.c.command("set_property", "pause", False)
         elif cmd == "download":                            # the widget's ⤓: the song, or a chapter (i)
             self.spawn(self.download(msg["kind"] if msg.get("kind") in ("chapter", "queue") else "song",
@@ -771,21 +792,22 @@ class Daemon:
     def on_message(self, ev):
         """`script-message hum-download song|chapter [i]` from the TUI or the CLI."""
         a = (ev.get("args") or []) if ev.get("event") == "client-message" else []
-        if a and a[0] == "hum-radio" and len(a) > 1:    # a song played on its own: its radio becomes the queue
-            self.spawn(self.radio_fill(a[1]))
-        if a and a[0] == "hum-skip" and len(a) > 1:      # the TUI's . and , (the CLI's next / prev)
-            self.spawn(self.skip(1 if a[1] == "next" else -1, by_chapter=a[2:3] != ["track"]))
-        if a and a[0] == "hum-sleep":                      # the TUI's z (cycle), the CLI's hum sleep MIN|song|off
-            self.spawn(self.set_sleep(a[1] if len(a) > 1 else "cycle"))
-        if a and a[0] == "hum-even":                       # V in the TUI, hum even on|off|toggle
-            want = a[1] if len(a) > 1 else "toggle"
-            self.spawn(self.set_even(not self.even if want == "toggle" else want == "on", tell=True))
-        if a and a[0] == "hum-saved":                      # `hum download` saved one by itself: offline knows it now
+        name, arg = (a[0], a[1] if len(a) > 1 else None) if a else (None, None)
+        if name == "hum-radio" and arg:                    # a song played on its own: its radio becomes the queue
+            self.spawn(self.radio_fill(arg))
+        elif name == "hum-skip" and arg:                   # the TUI's . and , (the CLI's next / prev)
+            self.spawn(self.skip(1 if arg == "next" else -1, by_chapter=a[2:3] != ["track"]))
+        elif name == "hum-sleep":                          # the TUI's z (cycle), the CLI's hum sleep MIN|song|off
+            self.spawn(self.set_sleep(arg or "cycle"))
+        elif name == "hum-even":                           # V in the TUI, hum even on|off|toggle
+            self.spawn(self.set_even(not self.even if arg in (None, "toggle") else arg == "on", tell=True))
+        elif name == "hum-saved":                          # saved by something else: offline knows it now
             self.spawn(self.publish_offline())
             self.spawn(self.broadcast())
-        if a and a[0] == "hum-download":
+        elif name == "hum-download":                       # the TUI's d, the CLI's hum download (song|chapter [i]|queue)
             i = a[2] if len(a) > 2 else ""
-            self.spawn(self.download(a[1] if len(a) > 1 else "song", int(i) if i.lstrip("-").isdigit() else None, "tui"))
+            src = a[3] if len(a) > 3 else "tui"
+            self.spawn(self.download(arg or "song", int(i) if i.lstrip("-").isdigit() else None, src))
 
     async def download_queue(self, src="tui"):
         """Save every song of the queue not saved yet, one after the other ("3/12"); asked again: stop it."""
@@ -794,7 +816,7 @@ class Daemon:
             ev = self.dl_cancel.get((self.batch.get("vid"), -1))
             if ev:
                 ev.set()
-            return await self.tell("stopping the queue download…", src)
+            return await self.tell("stopping the queue download…", src, done=True)
         self.batch = dict(k=0, n=0, cancel=False, vid=None)   # claimed before any await: a double tap is a stop
         vids = []
         pl = await self.c.get("playlist", []) or []
@@ -851,9 +873,9 @@ class Daemon:
         if key in self.dl_busy:                            # a second tap on its ⤓ (the ring): call it off
             d = self.dl_state
             if d and d.get("vid") == vid and d.get("i") == key[1] and d.get("stage") == "saving":
-                return await self.tell(f"finishing {name}…", src)      # too late: it is being written
+                return await self.tell(f"finishing {name}…", src, done=True)      # too late: it is being written
             self.dl_cancel[key].set()
-            return await self.tell(f"cancelling {name}…", src)
+            return await self.tell(f"cancelling {name}…", src, done=True)
         self.dl_busy.add(key)
         cancel = self.dl_cancel[key] = threading.Event()
         if not quiet:
@@ -876,7 +898,7 @@ class Daemon:
         except download.Cancelled:
             print(f"hum daemon: download cancelled: {name}", flush=True)
             if not quiet:
-                await self.tell(f"cancelled {name}", src)
+                await self.tell(f"cancelled {name}", src, done=True)
             return "cancelled"
         except Exception as e:
             print(f"hum daemon: download failed: {e}", flush=True)
@@ -938,10 +960,13 @@ class Daemon:
         self.spawn(self.c.command("set_property", "user-data/hum/download", state or False))
         self.spawn(self.broadcast())
 
-    async def push(self, msg):
-        """A small message to the companion apps (not a whole state): the lyric line, a toast."""
+    async def push(self, msg, need=None):
+        """A message to the companion apps: the whole state, a toast, or (to apps that said they take them,
+        need="lyrics") the lyric line."""
         line = (json.dumps(msg, ensure_ascii=False) + "\n").encode()
         for w in list(self.companions):
+            if need and not self.caps.get(w, {}).get(need):
+                continue
             try:
                 w.write(line)
                 await w.drain()
@@ -949,20 +974,14 @@ class Daemon:
                 self.companions.discard(w)
 
     async def tell(self, text, src, error=False, done=False):
-        """The TUI hears every download message (script-message hum-status); the phone shows a toast when the
-        request came from it, or when it ends and nobody else is listening."""
+        """The TUI hears every download message (script-message hum-status text level src: done / error end a
+        request, so `hum download` knows when to stop waiting); the phone shows a toast when it asked."""
         try:
-            await self.c.command("script-message", "hum-status", text, "error" if error else "done" if done else "info")
+            await self.c.command("script-message", "hum-status", text, "error" if error else "done" if done else "info", src)
         except Exception:
             pass
         if src == "phone" and self.companions:
-            line = (json.dumps(dict(toast=text), ensure_ascii=False) + "\n").encode()
-            for w in list(self.companions):
-                try:
-                    w.write(line)
-                    await w.drain()
-                except Exception:
-                    self.companions.discard(w)
+            await self.push(dict(toast=text))
         elif src == "phone" and shutil.which("termux-toast"):
             await asyncio.to_thread(subprocess.run, ["termux-toast", text], capture_output=True, timeout=10)
 
@@ -1044,12 +1063,15 @@ def _report(t):
         sys.stdout.flush()
 
 
-def _tail(path, n):
-    try:
-        with open(path) as f:
-            return f.readlines()[-n:]
-    except FileNotFoundError:
-        return []
+def _history(n):
+    """The last n lines of history.jsonl, parsed (plays {id, t, …} and listening times {end, t, secs})."""
+    out = []
+    for line in paths.tail(paths.state("history.jsonl"), n):
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            pass
+    return out
 
 
 def wait_gone(timeout=15):

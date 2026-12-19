@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
+import datetime
 import json
 import os
 import shutil
 import sys
 
 from . import __version__, chapters, config, daemon, mpv, yt
+from .fmt import clock
 
 HELP = """\
 hum                       open the player (starts playback daemon if needed)
@@ -58,13 +61,6 @@ def _client():
     return mpv.Client()
 
 
-def _fmt(t):
-    if t is None:
-        return "--:--"
-    t = int(t)
-    return f"{t // 3600}:{t // 60 % 60:02d}:{t % 60:02d}" if t >= 3600 else f"{t // 60}:{t % 60:02d}"
-
-
 def status(c, as_json=False):
     path = c.get("path")
     vid = yt.vid_of(path or "")
@@ -80,7 +76,34 @@ def status(c, as_json=False):
     else:
         icon = "⏸" if st["paused"] else "▶"
         print(f"{icon} {st['title']}" + (f" — {st['artist']}" if st["artist"] else ""))
-        print(f"  {_fmt(st['position'])} / {_fmt(st['duration'])}   track {st['queue_pos'] + 1}/{st['queue_len']}   vol {int(st['volume'] or 0)}")
+        print(f"  {clock(st['position'])} / {clock(st['duration'])}   track {st['queue_pos'] + 1}/{st['queue_len']}   vol {int(st['volume'] or 0)}")
+
+
+async def _download(kind, i):
+    """Ask the player to save it and follow along (progress on a terminal); 0 once saved, 1 if not."""
+    c = await mpv.AsyncClient().connect()
+    me, done = f"cli-{os.getpid()}", asyncio.get_running_loop().create_future()
+    tty = sys.stdout.isatty()
+
+    def news(ev):
+        a = ev.get("args") or []
+        if ev.get("event") != "client-message" or a[:1] != ["hum-status"] or a[3:4] != [me]:
+            return
+        print(("\r" if tty else "") + a[1] + "      ", flush=True)
+        if a[2] in ("done", "error") and not done.done():
+            done.set_result(1 if a[2] == "error" or not a[1].startswith("saved") else 0)
+
+    def progress(_, d):
+        if tty and isinstance(d, dict) and d.get("stage"):
+            print(f"\r  {d['stage']} {d.get('pct', 0)}%   ", end="", flush=True)
+
+    c.on_event(news)
+    await c.observe("user-data/hum/download", progress)
+    await c.command("script-message", "hum-download", kind, i, me)
+    try:
+        return await done
+    finally:
+        c.close()
 
 
 def main(argv=None):
@@ -109,13 +132,18 @@ def main(argv=None):
     a = p.parse_args(argv)
     arg = " ".join(a.rest).strip()
     cmd = a.cmd
+    if cmd in ("seek", "vol", "volume") and arg:
+        try:
+            float(arg)
+        except ValueError:
+            raise SystemExit(f"usage: hum {cmd} {'[+|-]SECONDS' if cmd == 'seek' else '[+|-]N'}")
 
     if cmd == "wrapped":                                   # hum wrapped [YEAR|all] [--card] (no player needed)
         import subprocess
         from . import download, wrapped
         from rich.console import Console
         words = arg.split()
-        year = None if "all" in words else next((int(w) for w in words if w.isdigit()), __import__("datetime").date.today().year)
+        year = None if "all" in words else next((int(w) for w in words if w.isdigit()), datetime.date.today().year)
         s = wrapped.summary(year)
         if not s:
             raise SystemExit(f"hum: nothing played in {year} yet" if year else "hum: nothing played yet")
@@ -133,7 +161,6 @@ def main(argv=None):
                 subprocess.run(["termux-media-scan", out], capture_output=True, timeout=30)
             print(f"  the card: {out}\n")
         return
-
 
     if cmd == "quit":
         if daemon.running():
@@ -214,37 +241,16 @@ def main(argv=None):
         on = {"on": True, "off": False}.get(arg, not c.get("user-data/hum/autoplay"))
         c.command("set_property", "user-data/hum/autoplay", on)
         print("autoplay", "on" if on else "off")
-    elif cmd == "download" and arg.split()[:1] == ["queue"]:
-        c.command("script-message", "hum-download", "queue")   # the player does it: the widget and the TUI show it
-        print("the player is downloading everything up next (the TUI and the widget show it; run this again to stop it)")
-    elif cmd == "download":
-        from . import download
-        vid = yt.vid_of(c.get("path") or "")
-        if not vid:
-            raise SystemExit("hum: nothing playing to download")
-        meta = c.get(f"{mpv.META}/{vid}") or {}
-        meta.setdefault("title", c.get("media-title") or vid)
-        chapter = None
+    elif cmd == "download":                                # the player does it: the TUI and the widget show it too
         words = arg.split()
-        if words[:1] == ["chapter"]:
-            chs = chapters.parse(c.get("chapter-list"), c.get("duration"))
-            i = c.get("chapter") if len(words) < 2 else int(words[1]) - 1 if words[1].isdigit() else None
-            if not chs or not isinstance(i, int) or not 0 <= i < len(chs):
-                raise SystemExit("hum: no such chapter" if chs else "hum: no chapters in this video")
-            chapter = dict(chs[i], i=i, n=len(chs))
-        elif words:
+        if words[:1] == ["queue"]:
+            c.command("script-message", "hum-download", "queue")
+            print("the player is downloading everything up next (the TUI and the widget show it; run this again to stop it)")
+            return
+        if words[:1] not in ([], ["chapter"]) or len(words) > 2 or len(words) == 2 and not words[1].isdigit():
             raise SystemExit("usage: hum download [chapter [N] | queue]")
-        else:                                              # the whole video: a mix keeps its chapters
-            meta["chapters"] = chapters.parse(c.get("chapter-list"), c.get("duration"))
-        print(f"downloading {chapter['title'] if chapter else meta['title']}…", flush=True)
-        tty = sys.stdout.isatty()
-
-        def progress(stage, pct):
-            if tty:
-                print(f"\r  {stage} {int(pct)}%   ", end="", flush=True)
-        path = download.save(vid, meta, chapter, config.load(), progress)
-        print(("\r" if tty else "") + "saved", download.where(path) + "      ")
-        c.command("script-message", "hum-saved")           # the player plays it from the file from now on
+        i = str(int(words[1]) - 1) if len(words) == 2 else ""
+        raise SystemExit(asyncio.run(_download(words[0] if words else "song", i)))
     elif cmd in ("chapters", "chapter", "loop"):
         chs = chapters.parse(c.get("chapter-list"), c.get("duration"))
         cur = c.get("chapter")
@@ -255,7 +261,7 @@ def main(argv=None):
                 print("no chapters in this video")
             for i, ch in enumerate(chs):
                 mark = ("⟲" if lm == "chapter" else "▶") if i == cur else " "
-                print(f"{mark} {i + 1:3d}  {_fmt(ch['start']):>8}  {ch['title']}")
+                print(f"{mark} {i + 1:3d}  {clock(ch['start']):>8}  {ch['title']}")
         elif cmd == "chapter":
             if not chs:
                 raise SystemExit("hum: no chapters in this video")

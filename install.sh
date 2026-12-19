@@ -12,6 +12,18 @@
 set -eu
 
 REPO=ycinhdj/hum
+
+usage() {                    # (not read from $0: under `curl … | sh` that is the shell, not this file)
+    cat <<'USAGE'
+hum installer: YouTube music in your terminal.
+  curl -fsSL https://raw.githubusercontent.com/ycinhdj/hum/main/install.sh | sh -s -- [options]
+  --version X.Y.Z   install that release instead of the latest     (HUM_VERSION)
+  --no-app          skip the Android companion app (Termux only)    (HUM_NO_APP=1)
+  --uninstall       remove hum (keeps ~/.config/hum and history)    (HUM_UNINSTALL=1)
+  HUM_DIST=<dir>    install from local release files (CI, offline)
+Re-running it updates hum, and always refreshes yt-dlp.
+USAGE
+}
 APP_ID=com.ycinhdj.hum
 
 say() { printf '\033[1;35m::\033[0m %s\n' "$*"; }
@@ -40,7 +52,7 @@ main() {
             --version=*) version=${1#*=} ;;
             --no-app) no_app=1 ;;
             --uninstall) uninstall=1 ;;
-            -h|--help) sed -n '2,12p' "$0" 2>/dev/null || true; exit 0 ;;
+            -h|--help) usage; exit 0 ;;
             *) die "unknown option: $1" ;;
         esac
         shift
@@ -55,8 +67,11 @@ main() {
 
     if [ "$uninstall" = 1 ]; then
         [ -x "$bindir/hum" ] && "$bindir/hum" quit >/dev/null 2>&1 || true
-        rm -f "$bindir/hum"
-        rm -rf "$home"
+        # only what the installer put there: HUM_HOME may be a folder that holds other things too
+        [ "$(readlink "$bindir/hum" 2>/dev/null)" = "$venv/bin/hum" ] && rm -f "$bindir/hum"   # (our link only)
+        [ -x "$venv/bin/python" ] && [ -f "$venv/pyvenv.cfg" ] && rm -rf "$venv"
+        rm -f "$home/hum-companion.apk"
+        rmdir "$home" 2>/dev/null || true
         say "hum removed. Your settings and history stay in ~/.config/hum and ~/.local/state/hum."
         [ $termux = 1 ] && say "The companion app stays installed: remove it in Android settings if you like."
         return 0

@@ -6,7 +6,6 @@ import android.appwidget.AppWidgetProvider;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -89,11 +88,24 @@ public class Widget extends AppWidgetProvider {
     }
 
     /** The cover for the widget: sharp and rounded at `size` px, plus a soft blurred copy for the backdrop. */
-    static void saveCover(Context c, Bitmap square) {
+    static void saveCover(Context c, Bitmap square, String vid) {
         saveImage(c, "cover.png", rounded(Bitmap.createScaledBitmap(square, 256, 256, true), 28));
         saveImage(c, "fill.png", Bitmap.createScaledBitmap(square, 256, 256, true));
         Bitmap small = Bitmap.createScaledBitmap(square, 10, 10, true);   // the launcher's upscale smooths it into a blur
         saveImage(c, "blur.png", Bitmap.createScaledBitmap(small, 40, 40, true));
+        try (FileOutputStream o = new FileOutputStream(file(c, "cover.vid"))) {   // whose cover these are
+            o.write(vid.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** The song the saved cover files belong to ("" if unknown). */
+    static String coverVid(Context c) {
+        try {
+            return new String(java.nio.file.Files.readAllBytes(file(c, "cover.vid").toPath()), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     static Bitmap rounded(Bitmap b, float radiusPx) {
@@ -114,7 +126,7 @@ public class Widget extends AppWidgetProvider {
 
     static void render(Context c, AppWidgetManager m, int[] ids) {
         JSONObject s = load(c);
-        Images img = new Images(c);
+        Images img = new Images(c, s.optString("vid", ""));
         for (int id : ids) {
             RemoteViews v;
             int w = m.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250);   // dp, portrait
@@ -148,11 +160,12 @@ public class Widget extends AppWidgetProvider {
         final Context c;
         boolean noThumbs;
 
-        Images(Context c) {
+        Images(Context c, String vid) {
             this.c = c;
-            cover = loadImage(c, "cover.png");
-            fill = loadImage(c, "fill.png");
-            blur = loadImage(c, "blur.png");
+            boolean mine = !vid.isEmpty() && vid.equals(coverVid(c));   // another song's cover: none rather than wrong
+            cover = mine ? loadImage(c, "cover.png") : null;
+            fill = mine ? loadImage(c, "fill.png") : null;
+            blur = mine ? loadImage(c, "blur.png") : null;
         }
 
         Bitmap thumb(String vid) {
@@ -498,7 +511,7 @@ public class Widget extends AppWidgetProvider {
             Bitmap th = img.thumb(t.optString("vid", ""));
             if (th != null) row.setImageViewBitmap(R.id.thumb, th);
             else row.setImageViewResource(R.id.thumb, R.mipmap.ic_launcher);
-            row.setOnClickFillInIntent(R.id.row, new Intent().putExtra("kind", "play-saved").putExtra("i", t.optInt("i", k)));
+            row.setOnClickFillInIntent(R.id.row, new Intent().putExtra("kind", "play-saved").putExtra("i", t.optInt("i", k)).putExtra("vid", t.optString("vid", "")));
             items.addItem(1000 + k, row);
         }
         v.setRemoteAdapter(R.id.queue, items.setViewTypeCount(2).build());
@@ -521,7 +534,7 @@ public class Widget extends AppWidgetProvider {
                 Bitmap th = img.thumb(t.optString("vid", ""));
                 if (th != null) row.setImageViewBitmap(R.id.thumb, th);
                 else row.setImageViewResource(R.id.thumb, R.mipmap.ic_launcher);
-                row.setOnClickFillInIntent(R.id.row, new Intent().putExtra("kind", "play-index").putExtra("i", t.optInt("i", -1)));
+                row.setOnClickFillInIntent(R.id.row, new Intent().putExtra("kind", "play-index").putExtra("i", t.optInt("i", -1)).putExtra("vid", t.optString("vid", "")));
                 items.addItem(t.optInt("i", k), row);
             }
         }

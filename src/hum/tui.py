@@ -2,23 +2,21 @@
 from __future__ import annotations
 
 import asyncio
-import bisect
-import json
 import time
 
-from rich.style import Style
 from rich.text import Text
 from textual import events, on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical
+from textual.containers import Vertical
 from textual.screen import ModalScreen
 from textual.suggester import Suggester
 from textual.widget import Widget
 from textual.widgets import ContentSwitcher, Footer, Input, OptionList, Static
 from textual.widgets.option_list import Option
 
-from . import art, chapters, config, daemon, mpv, paths, yt
+from . import art, chapters, config, daemon, mpv, yt
+from .fmt import clock
 from .stage import Stage
 
 ICON = dict(video="♪", album="◉", artist="☻", playlist="≡", channel="▣")
@@ -30,13 +28,6 @@ SHORT = {"lyrics": "lyric", "history": "past", "chapters": "chap"}     # the lab
 
 def rgb(c):
     return f"rgb({c[0]},{c[1]},{c[2]})"
-
-
-def fmt(t):
-    if t is None:
-        return "--:--"
-    t = int(t)
-    return f"{t // 3600}:{t // 60 % 60:02d}:{t % 60:02d}" if t >= 3600 else f"{t // 60}:{t % 60:02d}"
 
 
 def peak_of(heat):
@@ -59,7 +50,7 @@ def item_prompt(it, mark=""):
     sub = [x for x in (it.get("sub"), it.get("album") if kind == "video" else None) if x]
     t.append(" · ".join(sub) or kind, "grey58")
     if it.get("duration"):
-        t.append("  " + fmt(it["duration"]), "grey46")
+        t.append("  " + clock(it["duration"]), "grey46")
     return t
 
 
@@ -165,7 +156,7 @@ class Bar(Widget):
             in_loop = loop and loop[0] / dur * w <= i < loop[1] / dur * w
             style = ("bold " + acc if i <= filled else "grey30") if not in_loop else ("bold yellow" if i <= filled else "yellow")
             t2.append("●" if i == filled and dur else ch, "bold white" if i == filled else style)
-        left = f"{fmt(pos)} / {fmt(dur)}"
+        left = f"{clock(pos)} / {clock(dur)}"
         chap = st.get("chapter")
         cl = st.get("chapter-list") or []
         chap_no = chap_name = ""
@@ -417,14 +408,19 @@ class HumApp(App):
             self.notify(a[1], severity="error" if level == "error" else "information", timeout=4 if level != "info" else 3)
 
     def on_time(self, _, value):
+        old = self.st.get("time-pos")
         self.st["time-pos"] = value
+        if (old is None) != (value is None) or value is not None and int(old) != int(value):
+            self.dirty.add("bar")                          # the clock moved on (a redraw a second, not four)
 
     def tick(self):
-        bar = self.query_one(Bar)
-        bar.refresh()
+        """4 times a second: redraw what changed (paused and idle: nothing). Lyrics follow the song closely."""
         cur = self.query_one(ContentSwitcher).current
-        if cur in ("now", "lyrics"):
-            self.query_one(f"#{cur}", Stage).refresh()
+        singing = cur == "lyrics" and not self.st.get("pause") and self.st.get("time-pos") is not None
+        if "bar" in self.dirty or singing:
+            self.query_one(Bar).refresh()
+            if cur in ("now", "lyrics"):
+                self.query_one(f"#{cur}", Stage).refresh()
         if "queue" in self.dirty:
             self.fill_queue()
         if "chapters" in self.dirty:
@@ -630,11 +626,7 @@ class HumApp(App):
 
     def recent(self, n):
         seen, out = set(), []
-        for line in reversed(daemon._tail(paths.state("history.jsonl"), 500)):
-            try:
-                h = json.loads(line)
-            except ValueError:
-                continue
+        for h in reversed(daemon._history(1000)):          # (plays and their listening times)
             if h.get("id") and h["id"] not in seen:
                 seen.add(h["id"])
                 out.append(dict(type="video", id=h["id"], title=h.get("title"), sub=h.get("sub"), duration=h.get("duration"),
@@ -798,7 +790,7 @@ class HumApp(App):
         cur = self.st.get("playlist-pos")
         left = sum((r.get("duration") or 0) for r in rows[(cur or 0):]) if rows else 0
         self.query_one("#queue-head", Static).update(Text(
-            f"{n} tracks · {fmt(left)} left · enter play · d remove · J/K move · s shuffle · C clear" if n else "queue empty", "grey50"))
+            f"{n} tracks · {clock(left)} left · enter play · d remove · J/K move · s shuffle · C clear" if n else "queue empty", "grey50"))
 
     @on(OptionList.OptionSelected, "#queue-list")
     def queue_selected(self, ev):
@@ -837,7 +829,7 @@ class HumApp(App):
             else:
                 t.append(" · ".join(x for x in (e["artist"], "from " + (e["album"] or "a mix")) if x), "grey58")
             if e["duration"]:
-                t.append("  " + fmt(e["duration"]), "grey46")
+                t.append("  " + clock(e["duration"]), "grey46")
             ol.add_option(Option(t))
         if rows:
             ol.highlighted = min(keep if keep is not None else (hl or 0), len(rows) - 1)
@@ -860,7 +852,8 @@ class HumApp(App):
     def saved_selected(self, ev):
         e = self.saved_rows[ev.option_index]
         if e["start"] is not None and self.st.get("vid") == e["vid"]:
-            self.cmd("seek", e["start"], "absolute")       # that mix is playing: just go there
+            self.cmd("seek", e["start"], "absolute")       # that mix is playing: just go there (and play)
+            self.cmd("set_property", "pause", False)
             return
         if e["start"] is None:                             # a saved song: the saved songs are the playlist, from it
             songs = [r for r in self.saved_rows if r["start"] is None]
@@ -869,22 +862,32 @@ class HumApp(App):
         asyncio.create_task(self.play_alone(self.saved_play(e)))
 
     def saved_key(self, key, i):
-        from . import download
         if key == "P":                                     # every saved song, as the queue: an offline playlist
             songs = [self.saved_play(e) for e in self.saved_rows if e["start"] is None]
             if songs:
-                asyncio.create_task(self.enqueue(songs, "replace"))
+                asyncio.create_task(self.play_list(songs, 0))
                 self.notify(f"playing your {len(songs)} saved songs, offline")
             return
         if i is None or i >= len(self.saved_rows):
             return
         e = self.saved_rows[i]
-        if self.saved_armed != e["key"]:                   # x twice: delete is not undone
-            self.saved_armed = e["key"]
+        armed = self.saved_armed
+        if not armed or armed[0] != e["key"] or time.monotonic() - armed[1] > 3:   # x twice (within 3 s): no undo
+            self.saved_armed = (e["key"], time.monotonic())
             self.notify(f"press x again to delete {e['file']}", timeout=3)
             return
-        download.delete(e["key"], self.cfg)
-        self.notify(f"deleted {e['file']}")
+        self.saved_armed = None
+        self.delete_saved(e, i)
+
+    @work(group="saved-delete")
+    async def delete_saved(self, e, i):
+        """Off the UI thread: the media scan that follows a delete can take a while."""
+        from . import download
+        try:
+            await asyncio.to_thread(download.delete, e["key"], self.cfg)
+            self.notify(f"deleted {e['file']}")
+        except Exception as ex:
+            self.notify(f"could not delete {e['file']}: {ex}", severity="error")
         self.cmd("script-message", "hum-saved")            # the player streams it again; ✓ turns back to ⤓
         self.fill_saved(keep=i)
 
@@ -932,7 +935,7 @@ class HumApp(App):
         self.cmd("set_property", "user-data/hum/autoplay", on_)
         self.notify("radio autoplay " + ("on: the queue never runs dry" if on_ else "off"), timeout=2)
 
-    @work(group="radio")
+    @work(group="radio", exclusive=True)                    # (a newer r replaces one still looking)
     async def action_radio(self):
         it = self.current_item() if self.focused and self.focused.id in ("results", "history-list") else None
         if it and it.get("type") != "video":
@@ -947,6 +950,11 @@ class HumApp(App):
         except Exception as e:
             self.notify(f"radio failed: {e}", severity="error")
             return
+        if not tracks:
+            self.notify("no radio for that one", severity="warning")
+            return
+        if not it and self.st.get("vid") != seed["id"]:
+            return                                         # another song started meanwhile: its queue stays
         if it:
             await self.enqueue([seed] + tracks, "replace")
         else:
@@ -972,7 +980,7 @@ class HumApp(App):
         looping = chapters.mode(self.st.get("loop-file"), self.st.get("ab-loop-a")) == "chapter"
         acc = rgb(self.accent)
         w = len(str(len(chs)))
-        tw = max((len(fmt(c["start"])) for c in chs), default=4)
+        tw = max((len(clock(c["start"])) for c in chs), default=4)
         d = self.st.get("download")
         saving = d.get("i", -1) if isinstance(d, dict) and d.get("vid") == self.st.get("vid") else -1
         from . import download
@@ -985,8 +993,8 @@ class HumApp(App):
                 (" ⟲ ", "bold " + acc if lit else "grey50"), (" ✓  " if i != saving and download.saved(vid, c, self.cfg) else " ⤓  ",
                  "bold " + acc if i == saving else acc if download.saved(vid, c, self.cfg) else "grey50"),
                 ("▶ " if now else "  ", "bold " + acc),
-                (f"{i + 1:>{w}}  ", "grey85" if now else "grey58"), (f"{fmt(c['start']):>{tw}}  ", "grey85" if now else "grey58"),
-                (c["title"], "bold " + acc if now else ""), (f"  {fmt(c['end'] - c['start'])}", "grey85" if now else "grey50"),
+                (f"{i + 1:>{w}}  ", "grey85" if now else "grey58"), (f"{clock(c['start']):>{tw}}  ", "grey85" if now else "grey58"),
+                (c["title"], "bold " + acc if now else ""), (f"  {clock(c['end'] - c['start'])}", "grey85" if now else "grey50"),
                 (f"  ⤓ {d.get('pct', 0)}%" if i == saving and d.get("stage") == "fetching" else "  ⤓ saving" if i == saving else "",
                  "bold " + acc))))
         keep = ol.highlighted
@@ -1051,9 +1059,13 @@ class HumApp(App):
         if len(choices) == 1:
             self.download("song")
             return
+        vid = self.st.get("vid")
+
         def done(kind):
             self.refocus()                                 # Textual would focus the hidden search box
-            if kind:
+            if kind and kind != "queue" and self.st.get("vid") != vid:
+                self.notify("the song changed meanwhile: nothing saved", severity="warning")
+            elif kind:
                 self.download(kind, cur if kind == "chapter" else None)
         self.push_screen(Download(choices), done)
 

@@ -63,7 +63,8 @@ public class HumService extends Service {
     MediaSession session;
     NotificationManager nm;
     volatile OutputStream out;
-    volatile String pending;                               // a tap that came before the link was up (widget cold start)
+    final java.util.ArrayDeque<String> pending = new java.util.ArrayDeque<>();   // taps before the link was up (cold start)
+    final java.util.concurrent.ExecutorService writer = java.util.concurrent.Executors.newSingleThreadExecutor();   // in order
     String widgetSig = "";
     long clockBase = 0;
     double clockPos = -1;
@@ -158,7 +159,8 @@ public class HumService extends Service {
             session.setSessionActivity(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE));
         }
         session.setActive(true);
-        startForeground(NOTE, build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+        if (Build.VERSION.SDK_INT >= 29) startForeground(NOTE, build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+        else startForeground(NOTE, build());                 // (the typed one is API 29+; the app runs from 26)
 
         audio = getSystemService(AudioManager.class);
         audio.registerAudioDeviceCallback(deviceCallback, main);
@@ -179,11 +181,13 @@ public class HumService extends Service {
         else if (("play-index".equals(a) || "row".equals(a)) && intent.getIntExtra("i", -1) >= 0) {   // a widget list row
             String kind = intent.getStringExtra("kind");
             int i = intent.getIntExtra("i", -1);
+            String vid = intent.getStringExtra("vid");     // the song on that row: the list may have moved since
+            String also = vid != null && vid.matches("[A-Za-z0-9_-]{11}") ? ",\"vid\":\"" + vid + "\"" : "";
             if ("download-chapter".equals(kind)) send("{\"cmd\":\"download\",\"kind\":\"chapter\",\"i\":" + i + "}");
-            else if ("play-saved".equals(kind)) send("{\"cmd\":\"play-saved\",\"i\":" + i + "}");
+            else if ("play-saved".equals(kind)) send("{\"cmd\":\"play-saved\",\"i\":" + i + also + "}");
             else {
                 if (kind == null || !(kind.equals("chapter") || kind.equals("loop-chapter"))) kind = "play-index";
-                send("{\"cmd\":\"" + kind + "\",\"i\":" + i + "}");
+                send("{\"cmd\":\"" + kind + "\",\"i\":" + i + ("play-index".equals(kind) ? also : "") + "}");
             }
         } else if ("chapter".equals(a) && intent.getIntExtra("i", -1) >= 0) {                 // the Chapters notification
             send("{\"cmd\":\"chapter\",\"i\":" + intent.getIntExtra("i", -1) + "}");
@@ -216,18 +220,20 @@ public class HumService extends Service {
             try (Socket s = new Socket()) {
                 s.connect(new InetSocketAddress("127.0.0.1", PORT), 2000);
                 out = s.getOutputStream();
-                String p = pending;
-                pending = null;
-                if (p != null) send(p);
+                send("{\"cmd\":\"hello\",\"lyrics\":true}");   // what this app understands (lyric lines)
+                synchronized (pending) {
+                    while (!pending.isEmpty()) send(pending.pollFirst());
+                }
                 BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
                 String line;
                 while ((line = in.readLine()) != null) {
                     final JSONObject j = new JSONObject(line);
-                    if (j.has("lyric")) {                  // the line being sung: the widget's lyric line only
+                    boolean state = j.has("playing");      // a whole state; else a small message
+                    if (!state && j.has("lyric")) {        // the line being sung: the widget's lyric line only
                         main.post(() -> lyric(j.optString("lyric"), j.optString("vid")));
                         continue;
                     }
-                    if (j.has("toast")) {                  // download news: a toast, not a new state
+                    if (!state && j.has("toast")) {        // download news: a toast, not a new state
                         final String t = j.optString("toast");
                         main.post(() -> android.widget.Toast.makeText(this, "hum: " + t, android.widget.Toast.LENGTH_SHORT).show());
                         continue;
@@ -248,18 +254,19 @@ public class HumService extends Service {
     void send(String msg) {
         final OutputStream o = out;
         if (o == null) {
-            pending = msg;
+            synchronized (pending) {
+                if (pending.size() >= 8) pending.pollFirst();   // (a few taps, not a backlog)
+                pending.addLast(msg);
+            }
             return;
         }
-        new Thread(() -> {
+        writer.execute(() -> {                             // one writer thread: commands arrive in the order tapped
             try {
-                synchronized (HumService.this) {
-                    o.write((msg + "\n").getBytes(StandardCharsets.UTF_8));
-                    o.flush();
-                }
+                o.write((msg + "\n").getBytes(StandardCharsets.UTF_8));
+                o.flush();
             } catch (Exception ignored) {
             }
-        }).start();
+        });
     }
 
     void apply(JSONObject j) {
@@ -449,7 +456,7 @@ public class HumService extends Service {
                     final Bitmap sq = Bitmap.createBitmap(b, (b.getWidth() - side) / 2, (b.getHeight() - side) / 2, side, side);
                     synchronized (coverLock) {          // the widget's cover files: only for the song still playing
                         if (!forVid.equals(vid)) return;    // (a ⏭ then ⏮: the skipped song's cover arrives late)
-                        Widget.saveCover(this, sq);
+                        Widget.saveCover(this, sq, forVid);
                     }
                     main.post(() -> {
                         if (!forVid.equals(vid)) return;
@@ -499,9 +506,13 @@ public class HumService extends Service {
         boolean newTrack = !widgetSig.startsWith(forVid) || widgetSig.isEmpty();
         widgetSig = sig.toString();
         fetchThumbs(q, lib);
-        main.removeCallbacks(widgetNow);
-        if (newTrack && !forVid.isEmpty()) main.postDelayed(widgetNow, 2500);   // give the new cover a moment to arrive
-        else if (changed || SystemClock.elapsedRealtime() - widgetAt > 60000) widgetNow.run();   // progress: once a minute
+        if (newTrack && !forVid.isEmpty()) {               // give the new cover a moment to arrive
+            main.removeCallbacks(widgetNow);
+            main.postDelayed(widgetNow, 2500);
+        } else if (changed || SystemClock.elapsedRealtime() - widgetAt > 60000) {   // progress: once a minute
+            main.removeCallbacks(widgetNow);
+            widgetNow.run();
+        }                                                  // (else: a redraw already on its way stays on its way)
     }
 
     /** Small rounded covers for the widget's up-next list, cached as files; stale ones are dropped. */
@@ -561,6 +572,7 @@ public class HumService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        writer.shutdown();
         JSONObject last = Widget.load(this);                // hum went away: the widget shows the last song, paused
         try {
             last.put("connected", false);

@@ -4,6 +4,8 @@ from __future__ import annotations
 import functools
 import os
 import re
+import threading
+import time
 import urllib.request
 
 from rich.style import Style
@@ -13,6 +15,12 @@ from . import paths, yt
 
 
 _best = {}
+_missed = {}                 # vid -> when a cover lookup last failed (offline): don't retry it on every redraw
+RETRY = 120
+
+
+def _failed_lately(vid):
+    return time.monotonic() - _missed.get(vid, -RETRY) < RETRY
 
 
 def best_url(vid, url=None):
@@ -22,6 +30,8 @@ def best_url(vid, url=None):
         return re.sub(r"=w\d+-h\d+.*$", "=w544-h544-l90-rj", url)
     if vid in _best:
         return _best[vid]
+    if _failed_lately(vid):
+        return url or yt.vthumb(vid)
     for name in ("maxresdefault", "hqdefault"):
         u = f"https://i.ytimg.com/vi/{vid}/{name}.jpg"
         try:
@@ -32,6 +42,7 @@ def best_url(vid, url=None):
                     return u
         except Exception:
             continue
+    _missed[vid] = time.monotonic()
     return url or yt.vthumb(vid)
 
 
@@ -40,47 +51,21 @@ def fetch(vid, url=None):
     f = paths.cache("covers", f"{vid}.jpg")
     if os.path.exists(f):
         return f
+    if _failed_lately(vid):
+        return None
     for u in dict.fromkeys(filter(None, [best_url(vid, url), url, f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"])):
         try:
             with urllib.request.urlopen(urllib.request.Request(u, headers=yt.UA), timeout=8) as r:
                 data = r.read()
-            with open(f + ".tmp", "wb") as out:
+            tmp = f"{f}.{os.getpid()}.{threading.get_ident()}.tmp"     # (two threads may fetch the same cover)
+            with open(tmp, "wb") as out:
                 out.write(data)
-            os.replace(f + ".tmp", f)
+            os.replace(tmp, f)
             return f
         except Exception:
             continue
+    _missed[vid] = time.monotonic()
     return None
-
-
-@functools.lru_cache(maxsize=32)
-def render(path, cols, rows):
-    """The image at path, center-cropped to a square, as rows of half-block cells."""
-    from PIL import Image
-    im = Image.open(path).convert("RGB")
-    w, h = im.size
-    # video thumbs are 16:9 with the art in the middle (and often black bars): crop the center square
-    side = min(w, h)
-    im = im.crop(((w - side) // 2, (h - side) // 2, (w + side) // 2, (h + side) // 2))
-    im = im.resize((cols, rows * 2), Image.LANCZOS)
-    px = im.load()
-    out = Text(no_wrap=True, overflow="crop")
-    for y in range(rows):
-        for x in range(cols):
-            top, bot = px[x, 2 * y], px[x, 2 * y + 1]
-            out.append("▀", Style(color=f"rgb{top}", bgcolor=f"rgb{bot}"))
-        if y < rows - 1:
-            out.append("\n")
-    return out
-
-
-def placeholder(cols, rows):
-    t = Text(no_wrap=True, overflow="crop")
-    for y in range(rows):
-        t.append(("♪" if y == rows // 2 else " ").center(cols), Style(color="grey35", bgcolor="grey11"))
-        if y < rows - 1:
-            t.append("\n")
-    return t
 
 
 # ---------------------------------------------------------------- full-screen player: pixels, not text
@@ -110,16 +95,6 @@ def backdrop(path, cols, rows, dim=0.42):
     big = ImageEnhance.Brightness(big).enhance(dim)
     px = big.load()
     return [[(px[x, 2 * y], px[x, 2 * y + 1]) for x in range(w)] for y in range(rows)]
-
-
-@functools.lru_cache(maxsize=8)
-def cover(path, cols):
-    """The cover as a crisp square of cols x cols/2 cells: [row][col] -> (top rgb, bottom rgb)."""
-    from PIL import Image
-    rows = cols // 2
-    im = _square(path).resize((cols, rows * 2), Image.LANCZOS)
-    px = im.load()
-    return [[(px[x, 2 * y], px[x, 2 * y + 1]) for x in range(cols)] for y in range(rows)]
 
 
 @functools.lru_cache(maxsize=16)
