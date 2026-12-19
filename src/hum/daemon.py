@@ -122,6 +122,7 @@ class Daemon:
         self.batch = None                                  # the queue download: {k, n, vid, cancel}
         self._lib = (None, [])                             # the saved songs, and what they were read from
         self.last_next = 0.0
+        self.even = False                                  # even volume (a dynaudnorm filter) on
         self.lyr = {}                                      # vid -> ([ms], [line]): its timed lyrics, for the widget
         self.lyr_line = None                               # the line on the widget now
         self.swapping = None                               # the song being reloaded from its saved file
@@ -146,6 +147,7 @@ class Daemon:
         await self.c.command("set_property", "user-data/hum/autoplay", self.cfg["autoplay"])
         await self.c.command("set_property", mpv.META, {})
         await self.publish_offline()
+        await self.set_even(self.even_saved())
         await self.restore()
         await self.c.command("set_property", "user-data/hum/ready", True)
         await self.c.observe("path", self.on_path)
@@ -395,6 +397,32 @@ class Daemon:
         else:
             await self.c.command("playlist-prev", "force")
 
+    EVEN = "@hum-even:lavfi=[dynaudnorm=f=500:g=31:p=0.9:m=8:s=12]"   # slow (≈15 s), so a song keeps its dynamics
+
+    def even_saved(self):
+        """Even volume on or off: the last choice (kept across restarts), else the config."""
+        try:
+            with open(paths.state("even")) as f:
+                return f.read().strip() == "on"
+        except OSError:
+            return bool(self.cfg.get("even_volume", False))
+
+    async def set_even(self, on, tell=False):
+        """Level loud and quiet songs to a similar volume (a labelled filter: the user's own --af stay)."""
+        self.even = bool(on)
+        try:
+            await self.c.command("af", "remove", "@hum-even")
+        except Exception:
+            pass
+        if self.even:
+            await self.c.command("af", "add", self.EVEN)
+        with open(paths.state("even"), "w") as f:
+            f.write("on" if self.even else "off")
+        await self.c.command("set_property", "user-data/hum/even", self.even)
+        if tell:
+            await self.c.command("show-text", "even volume " + ("on" if self.even else "off"))
+        self.spawn(self.broadcast())
+
     SLEEP_STEPS = ["15", "30", "60", "song", "off"]
 
     async def set_sleep(self, arg):
@@ -594,7 +622,7 @@ class Daemon:
         saved_ch = [i for i, c in enumerate(chs) if download.saved(vid, c, self.cfg)] if vid else []
         sp = await self.c.get("stream-path", "") if vid else ""
         lib = await asyncio.to_thread(self.saved_songs)
-        return dict(download=d, saved=saved, saved_ch=saved_ch, sleep=self.sleep_label(), lyric=self.lyr_line or "",
+        return dict(download=d, saved=saved, saved_ch=saved_ch, sleep=self.sleep_label(), even=self.even, lyric=self.lyr_line or "",
                     library=[dict(i=k, vid=e["vid"], title=e["title"], artist=e["artist"], duration=e["duration"])
                              for k, e in enumerate(lib[:60])], offline=isinstance(sp, str) and sp.startswith("/"), dl_label=("⤓ " + (f"{d['pct']}%" if d["stage"] == "fetching" else "saving")
                                           + (f" {d['batch'][0]}/{d['batch'][1]}" if d.get("batch") else "")
@@ -707,6 +735,9 @@ class Daemon:
             self.spawn(self.skip(1 if a[1] == "next" else -1, by_chapter=a[2:3] != ["track"]))
         if a and a[0] == "hum-sleep":                      # the TUI's z (cycle), the CLI's hum sleep MIN|song|off
             self.spawn(self.set_sleep(a[1] if len(a) > 1 else "cycle"))
+        if a and a[0] == "hum-even":                       # V in the TUI, hum even on|off|toggle
+            want = a[1] if len(a) > 1 else "toggle"
+            self.spawn(self.set_even(not self.even if want == "toggle" else want == "on", tell=True))
         if a and a[0] == "hum-saved":                      # `hum download` saved one by itself: offline knows it now
             self.spawn(self.publish_offline())
             self.spawn(self.broadcast())

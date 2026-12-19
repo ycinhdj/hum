@@ -178,6 +178,8 @@ class Bar(Widget):
         sp = st.get("stream-path")
         if isinstance(sp, str) and sp.startswith("/") and a.st.get("vid"):
             flags.append("✓ offline")                         # playing the saved copy, not the stream
+        if st.get("even"):
+            flags.append("≈ even")                            # even volume: loud and quiet songs levelled
         if st.get("sleep"):
             flags.append(st["sleep"])                         # the sleep timer: ☾ 29m, ☾ song
         if loop:
@@ -306,6 +308,7 @@ class HumApp(App):
         Binding("D", "download", "download", show=False),
         Binding("m", "most_replayed", "most replayed", show=False),
         Binding("z", "sleep", "sleep timer", show=False),
+        Binding("V", "even", "even volume", show=False),
         Binding("q", "quit", "quit"),
         Binding("Q", "quit_all", "stop & quit", show=False),
     ]
@@ -368,7 +371,7 @@ class HumApp(App):
             daemon.wake_companion()                        # we are on screen: Android allows the launch
         for p in ("path", "pause", "duration", "volume", "playlist", "playlist-pos", "playlist-count", "media-title",
                   "chapter-list", "chapter", "ab-loop-a", "ab-loop-b", "loop-file", mpv.META, "user-data/hum/autoplay",
-                  "user-data/hum/download", "stream-path", "user-data/hum/sleep"):
+                  "user-data/hum/download", "stream-path", "user-data/hum/sleep", "user-data/hum/even"):
             await self.c.observe(p, self.on_prop)
         await self.c.observe("time-pos", self.on_time)
         self.c.on_event(self.on_message)
@@ -388,7 +391,7 @@ class HumApp(App):
             self.dirty |= {"bar", "queue", "now"}
             return
         key = {"user-data/hum/autoplay": "autoplay", "user-data/hum/download": "download",
-               "user-data/hum/sleep": "sleep"}.get(name, name)
+               "user-data/hum/sleep": "sleep", "user-data/hum/even": "even"}.get(name, name)
         self.st[key] = value
         if name == "path":
             vid = yt.vid_of(value or "")
@@ -903,6 +906,10 @@ class HumApp(App):
 
     def action_prev(self):
         self.cmd("script-message", "hum-skip", "prev")
+
+    def action_even(self):
+        """V: even volume on / off (loud and quiet songs levelled to a similar loudness)."""
+        self.cmd("script-message", "hum-even", "toggle")
 
     def action_sleep(self):
         """z: the sleep timer, off → 15 → 30 → 60 min → the end of this song → off."""

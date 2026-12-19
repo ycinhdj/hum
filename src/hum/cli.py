@@ -18,6 +18,7 @@ hum radio [QUERY|URL]     start a radio (from the current track if no argument)
 hum pause | toggle | next | prev | stop   (next / prev: by chapter in a mix; `next track` for the next video)
 hum seek [+|-]SECONDS     relative seek; plain number = absolute
 hum sleep [MIN|song|off]  pause in MIN minutes (fading out), or at the end of this song
+hum even [on|off]         even volume: loud and quiet songs levelled to a similar loudness
 hum wrapped [YEAR|all] [--card]   your year in music (--card: a picture to share, in Pictures)
 hum vol [+|-]N            volume
 hum autoplay on|off       radio top-up when the queue runs out
@@ -179,6 +180,12 @@ def main(argv=None):
     elif cmd in ("next", "prev", "previous"):             # the player decides: a chapter, or the track
         c.command("script-message", "hum-skip", "next" if cmd == "next" else "prev",
                   *(["track"] if arg.strip() in ("track", "video") else []))
+    elif cmd == "even":                                    # hum even on|off (no argument: toggle)
+        word = arg.strip() or "toggle"
+        if word not in ("on", "off", "toggle"):
+            raise SystemExit("usage: hum even [on|off]")
+        c.command("script-message", "hum-even", word)
+        print("even volume: " + ({"toggle": "switched"}.get(word, word)))
     elif cmd == "sleep":                                   # hum sleep 30 | song | off (no argument: cycle)
         word = arg.strip() or "cycle"
         if word not in ("cycle", "off", "song", "track") and not word.replace(".", "", 1).isdigit():

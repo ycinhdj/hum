@@ -34,6 +34,8 @@ YouTube music in your terminal. Made on Termux, and it runs on any Linux box wit
   quickly goes on to the next video; while a chapter loops, the loop moves along. `chapter_skip = false` to turn it off.
 - **Lyrics on the widget**: the line being sung, under the clock, for songs with timed lyrics (from the saved file when
   there is one, so offline too). `widget_lyrics = false` turns it off.
+- **Even volume** (off by default): `V` in the TUI or `hum even on` levels loud and quiet songs to a similar
+  loudness, slowly, so a song keeps its own dynamics; it stays on across restarts. The bar says `≈ even`.
 - **Sleep timer**: tap the total time on the widget (or `z` in the TUI, `hum sleep 30`) for 15 → 30 → 60 minutes →
   the end of this song → off. It shows as a moon and the minutes left ("☾ 29m" in the TUI); a timed stop fades out over 15 s, pauses, and puts the volume back.
 - **hum wrapped**: your year in music from what hum played: hours, top songs, artists and mixes, your busiest
@@ -114,6 +116,7 @@ hum quit                     # stop the music and the background player
 | `r` / `R` | radio from the song / autoplay radio on or off |
 | `c` · `L` · `m` | chapters tab · loop: chapter → track → off · jump to the most replayed part |
 | `D` | download: this song, this chapter, or everything up next |
+| `V` | even volume on / off |
 | `z` | sleep timer: 15 → 30 → 60 min → the end of this song → off |
 | `7` | saved: what is in Music/hum (`enter` play, `P` play all saved songs offline, `x` twice: delete) |
 | chapters: `enter` `l` `d` | play the chapter · loop it (again to stop) · download it; a tap on its ⟲ or ⤓ does the same |
@@ -176,6 +179,8 @@ mpv_args = []          # e.g. ["--af=loudnorm"]
 download_dir = ""      # default: Music/hum on the phone, ~/Music/hum elsewhere
 offline = true         # play saved songs from the download folder instead of streaming them
 chapter_skip = true    # ⏭ / ⏮ go chapter by chapter in a video that has chapters
+even_volume = false    # level loud and quiet songs (V in the TUI switches it, and that choice is kept)
+widget_lyrics = true   # the line being sung, on the widget
 ```
 
 ## How it works
