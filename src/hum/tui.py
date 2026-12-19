@@ -815,8 +815,11 @@ class HumApp(App):
             r = random.randrange(t, cnt)
             if r != t:
                 moves.append(self.c.command("playlist-move", r, t))
-        await asyncio.gather(*moves, return_exceptions=True)
-        self.notify("shuffled upcoming tracks", timeout=2)
+        failed = sum(isinstance(r, Exception) for r in await asyncio.gather(*moves, return_exceptions=True))
+        if failed:                                         # (the queue changed meanwhile, from the widget or the CLI)
+            self.notify(f"shuffled, but {failed} move{'s' * (failed > 1)} failed: the queue changed meanwhile", severity="warning")
+        else:
+            self.notify("shuffled upcoming tracks", timeout=2)
 
     # ------------------------------------------------------------------ saved
     @work(exclusive=True, group="saved")
@@ -1125,7 +1128,7 @@ class HumApp(App):
     async def action_quit_all(self):
         if self.c:
             try:
-                await self.c.command("quit")
+                await self.c.command("script-message", "hum-quit")   # the player saves its spot, then stops
             except mpv.MpvError:
                 pass
         self.exit()

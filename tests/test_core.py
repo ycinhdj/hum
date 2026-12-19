@@ -354,3 +354,14 @@ def test_to_save_counts_each_unsaved_song_once(tmp_path, monkeypatch):
     d.save_index({"AAAAAAAAAAA": "Chan - Song.opus"})
     cfg = {"download_dir": str(tmp_path)}
     assert d.to_save(["AAAAAAAAAAA", "BBBBBBBBBBB", None, "BBBBBBBBBBB", "CCCCCCCCCCC"], cfg) == ["BBBBBBBBBBB", "CCCCCCCCCCC"]
+
+
+def test_chapter_loop_refit_when_the_length_comes():
+    from hum import chapters
+    early = chapters.parse([{"time": 0, "title": "a"}, {"time": 100, "title": "b"}], None)   # length not known yet
+    a, b = chapters.span(early, 1)
+    assert b - a == 0.5                                       # the half-second loop that needed fixing
+    later = chapters.parse([{"time": 0, "title": "a"}, {"time": 100, "title": "b"}], 300)
+    assert chapters.refit(later, 1, a, b) == [["set_property", "ab-loop-b", chapters.span(later, 1)[1]]]
+    assert chapters.refit(later, 0, a, b) == []               # a loop over another chapter: left alone
+    assert chapters.refit(later, 1, a, chapters.span(later, 1)[1]) == []   # right already

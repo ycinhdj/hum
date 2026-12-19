@@ -58,6 +58,8 @@ public class Widget extends AppWidgetProvider {
     }
 
     static JSONObject load(Context c) {
+        JSONObject live = HumService.live;                 // the newest state, while the app is connected
+        if (live != null) return live;
         try {
             return new JSONObject(c.getSharedPreferences(PREFS, 0).getString(STATE, "{}"));
         } catch (Exception e) {
@@ -73,6 +75,9 @@ public class Widget extends AppWidgetProvider {
 
     /** Written to a temp file and renamed, so a render never reads a half-written image. */
     static void saveImage(Context c, String name, Bitmap b) {
+        synchronized (decoded) {
+            decoded.remove(name);                          // a new picture under the same name: decode it afresh
+        }
         File tmp = file(c, name + ".tmp");
         try (FileOutputStream o = new FileOutputStream(tmp)) {
             b.compress(Bitmap.CompressFormat.PNG, 100, o);
@@ -91,6 +96,7 @@ public class Widget extends AppWidgetProvider {
             Object[] hit = decoded.get(name);
             if (hit != null && (long) hit[0] == t) return (Bitmap) hit[1];
             Bitmap b = t != 0 ? BitmapFactory.decodeFile(f.getPath()) : null;
+            if (b == null) return null;                    // (not there, or half written: look again next time)
             if (decoded.size() > 120) decoded.clear();
             decoded.put(name, new Object[]{t, b});
             return b;
@@ -147,29 +153,32 @@ public class Widget extends AppWidgetProvider {
             for (int k = 0; k < LAYOUTS.length; k++) out.add(k);
             return out;
         }
-        for (SizeF z : shown) {
-            int best = -1, smallest = 0;
+        for (SizeF z : shown) {                            // Android's own rule (RemoteViews.findBestFitLayout):
+            int best = -1, smallest = 0;                   // a layout fits if ceil(size) + 1 > its size; of those,
+            float bestD = Float.MAX_VALUE;                 // the closest (squared distance); none: the smallest
+            int biggest = -1;                              // (and the biggest that fits, in case a launcher differs)
             for (int k = 0; k < SIZES.length; k++) {
                 SizeF f = SIZES[k];
                 if (f.getWidth() * f.getHeight() < SIZES[smallest].getWidth() * SIZES[smallest].getHeight()) smallest = k;
-                if (f.getWidth() <= z.getWidth() + 0.5f && f.getHeight() <= z.getHeight() + 0.5f
-                        && (best < 0 || f.getWidth() * f.getHeight() > SIZES[best].getWidth() * SIZES[best].getHeight())) best = k;
+                if (Math.ceil(z.getWidth()) + 1 > f.getWidth() && Math.ceil(z.getHeight()) + 1 > f.getHeight()) {
+                    float dw = z.getWidth() - f.getWidth(), dh = z.getHeight() - f.getHeight(), d = dw * dw + dh * dh;
+                    if (d < bestD) { bestD = d; best = k; }
+                    if (biggest < 0 || f.getWidth() * f.getHeight() > SIZES[biggest].getWidth() * SIZES[biggest].getHeight()) biggest = k;
+                }
             }
             out.add(best >= 0 ? best : smallest);
+            if (biggest >= 0) out.add(biggest);
         }
         return out;
     }
 
     /** Can any widget show the lyric line (the full layout)? Lyric redraws are for those only. */
     static boolean showsLyrics(Context c) {
+        if (Build.VERSION.SDK_INT < 31) return false;      // (older Android: the full layout isn't used)
         AppWidgetManager m = AppWidgetManager.getInstance(c);
         for (int id : m.getAppWidgetIds(new ComponentName(c, Widget.class)))
             if (layoutsFor(m.getAppWidgetOptions(id)).contains(4)) return true;
         return false;
-    }
-
-    static boolean any(Context c) {
-        return AppWidgetManager.getInstance(c).getAppWidgetIds(new ComponentName(c, Widget.class)).length > 0;
     }
 
     static void render(Context c, AppWidgetManager m, int[] ids) {

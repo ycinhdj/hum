@@ -85,6 +85,17 @@ def follow(chs, i, ab_a, ab_b, pos=None):
     return [["set_property", "ab-loop-a", a], ["set_property", "ab-loop-b", b]]
 
 
+def refit(chs, i, ab_a, ab_b):
+    """The loop over chapter i, with its end set again (the length came after the loop was set): the commands,
+    or [] when the loop is not over chapter i's start, or its end is right already."""
+    if not 0 <= i < len(chs) or not isinstance(ab_a, (int, float)) or abs(ab_a - chs[i]["start"]) > 0.01:
+        return []
+    a, b = span(chs, i)
+    if isinstance(ab_b, (int, float)) and abs(ab_b - b) < 0.01:
+        return []
+    return [["set_property", "ab-loop-b", b]]
+
+
 def jump(chs, i):
     """Commands that play chapter i from its start."""
     return [["seek", chs[i]["start"], "absolute"], ["set_property", "pause", False]] if 0 <= i < len(chs) else []

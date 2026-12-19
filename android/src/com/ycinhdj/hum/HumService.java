@@ -72,9 +72,11 @@ public class HumService extends Service {
     final Runnable widgetNow = () -> { widgetAt = SystemClock.elapsedRealtime(); flush(); Widget.updateAll(this); };
     long lyricAt;
     JSONObject last;                                       // the newest state: kept here, written out when the widget draws
+    static volatile JSONObject live;                       // (the same, for the widget's own redraws: resize, wake)
     boolean unsaved;
     final java.util.concurrent.ExecutorService thumbsPool = java.util.concurrent.Executors.newSingleThreadExecutor();
     volatile Set<String> thumbsWanted = new HashSet<>();
+    volatile long thumbsRetry;                             // a fetch failed (offline): try the same lists again after this
     String metaSig = "", noteSig = "", playSig = "";
     long playPos, playAt;
 
@@ -313,7 +315,7 @@ public class HumService extends Service {
         // the session's position runs on by itself: tell it again only when something else changed, or it jumped
         long now = SystemClock.elapsedRealtime(), expect = playPos + (playing ? now - playAt : 0);
         String ps = vid + playing + auto + lm;
-        if (ps.equals(playSig) && Math.abs(pos - expect) < 1500) {
+        if (ps.equals(playSig) && Math.abs(pos - expect) < (playing ? 1500 : 200)) {   // paused: any seek counts
             notifyCard();
         } else {
             playSig = ps;
@@ -370,7 +372,8 @@ public class HumService extends Service {
         boolean show = chs != null && chs.length() > 1 && !j.optString("vid", "").isEmpty();
         chapterNow = show ? cur : -1;
         chapterCount = show ? chs.length() : 0;
-        String sig = show ? j.optString("vid") + cur + lm + j.optBoolean("playing") + j.optString("accent") : "";
+        String sig = show ? j.optString("vid") + cur + lm + j.optBoolean("playing") + j.optString("accent")
+                + "/" + chs.length() + "/" + Math.round(j.optDouble("duration", 0)) : "";   // (widths: the length)
         if (sig.equals(chapterSig)) return;
         chapterSig = sig;
         chapterState = j;
@@ -530,6 +533,7 @@ public class HumService extends Service {
         } catch (Exception ignored) {
         }
         last = j;
+        live = j;
         unsaved = true;
         // the clock's start: redraw when it jumps (a seek, a chapter loop wrapping), not as it runs
         long base = now - (long) (j.optDouble("position", 0) * 1000);
@@ -560,17 +564,18 @@ public class HumService extends Service {
     /** Small rounded covers for the widget's up-next list, cached as files; stale ones are dropped. One worker, in
      *  order; nothing at all without a widget on the home screen. */
     void fetchThumbs(JSONArray q, JSONArray lib) {
-        if (q == null && lib == null || !Widget.any(this)) return;
+        if (q == null && lib == null || !Widget.showsLyrics(this)) return;   // (only the full widget has the lists)
         final Set<String> want = new HashSet<>();
         if (q != null) for (int k = 1; k < q.length() && k <= Widget.QUEUE_MAX; k++) want.add(q.optJSONObject(k).optString("vid"));
         if (lib != null) for (int k = 0; k < lib.length() && k < Widget.SAVED_MAX; k++) want.add(lib.optJSONObject(k).optString("vid"));
-        if (want.equals(thumbsWanted)) return;             // (the same lists: done, or on its way)
+        if (want.equals(thumbsWanted) && SystemClock.elapsedRealtime() < thumbsRetry) return;   // done, or on its way
         thumbsWanted = want;
+        thumbsRetry = Long.MAX_VALUE;                      // (on its way: the same lists again wait for it)
         thumbsPool.execute(() -> {
             if (want != thumbsWanted) return;              // a newer list came: that job does it
-            boolean got = false;
+            boolean got = false, failed = false;
             for (String v : want) {
-                if (!running) return;
+                if (!running || want != thumbsWanted) return;   // a newer list came: its own job takes over
                 File f = Widget.file(this, "t_" + v + ".png");
                 if (v.isEmpty() || f.exists()) continue;
                 try {
@@ -579,15 +584,17 @@ public class HumService extends Service {
                     c.setReadTimeout(8000);
                     try (InputStream is = c.getInputStream()) {
                         Bitmap b = BitmapFactory.decodeStream(is);
-                        if (b == null) continue;
+                        if (b == null) { failed = true; continue; }
                         int side = Math.min(b.getWidth(), b.getHeight());
                         Bitmap sq = Bitmap.createBitmap(b, (b.getWidth() - side) / 2, (b.getHeight() - side) / 2, side, side);
                         Widget.saveImage(this, "t_" + v + ".png", Widget.rounded(Bitmap.createScaledBitmap(sq, 80, 80, true), 14));
                         got = true;
                     }
-                } catch (Exception ignored) {
+                } catch (Exception e) {
+                    failed = true;
                 }
             }
+            thumbsRetry = failed ? SystemClock.elapsedRealtime() + 60000 : Long.MAX_VALUE;   // retry in a minute
             Set<String> keep = thumbsWanted;               // prune against the newest lists only
             if (keep == want) {
                 File[] old = Widget.file(this, "x").getParentFile().listFiles((d, n) -> n.startsWith("t_"));
@@ -626,6 +633,7 @@ public class HumService extends Service {
         thumbsPool.shutdownNow();
         for (Runnable r : new Runnable[]{widgetNow, lyricNow, chapterCheck, reloadAudio}) main.removeCallbacks(r);
         flush();
+        live = null;
         JSONObject last = Widget.load(this);                // hum went away: the widget shows the last song, paused
         try {
             last.put("connected", false);

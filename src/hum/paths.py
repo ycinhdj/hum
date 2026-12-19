@@ -1,6 +1,7 @@
 """Where hum keeps things (XDG dirs; the mpv socket path stays short for Android's 108-byte limit)."""
 import json
 import os
+import threading
 
 
 def _xdg(var, default):
@@ -30,7 +31,7 @@ def socket():
 
 def write_json(path, obj):
     """Write JSON so a reader never sees half a file (a temp file, then a rename; unique per writer)."""
-    tmp = f"{path}.{os.getpid()}.tmp"
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
     with open(tmp, "w") as f:
         json.dump(obj, f, ensure_ascii=False)
     os.replace(tmp, path)

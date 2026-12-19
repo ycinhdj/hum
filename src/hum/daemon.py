@@ -124,6 +124,7 @@ class Daemon:
         self._lib = (None, [])                             # the saved songs, and what they were read from
         self.last_next = 0.0                               # ⏭ twice quickly: past the chapters, the next video
         self.listen = None                                 # the play going on: {id, t, secs, last}
+        self.rewound = None                                # (pos, where it restarted, the spot saved before)
         self.restored = None                               # the song a restart came back on
         self.even = False                                  # even volume (a dynaudnorm filter) on
         self.lyr = {}                                      # vid -> ([ms], [line]): its timed lyrics, for the widget
@@ -133,6 +134,7 @@ class Daemon:
         self.fading = False                                # the sleep timer's fade: its volumes are not the user's
         self.bcast_again = False
         self.saver = None                                  # the queue save on its way
+        self.save_again = False
         self.bcast = None                                  # the state broadcast on its way (bursts become one)
 
     # -------------------------------------------------------------- lifecycle
@@ -218,6 +220,7 @@ class Daemon:
             self.restored = None                           # the restart's song never started: nothing to skip
         if vid != self.vid:
             self.flush_listen()                            # the last play ended
+            self.lyr_line = None                           # (its lyric line goes with it)
             for cmd in chapters.set_mode("off")[:3]:       # a chapter loop belongs to its video: never trap the next one
                 self.spawn(self.c.command(*cmd))
         self.vid = vid
@@ -232,6 +235,7 @@ class Daemon:
         self.paused = bool(paused)
         if self.paused:
             self.paused_at = time.monotonic()
+            self.save_soon()                               # the spot, now (a quit or a crash later keeps it)
         elif was and self.vid and time.monotonic() - self.paused_at >= 30:
             # Android's OpenSL ES output can come back silent after a long pause: reopen it first
             self.spawn(self.reload_audio("resumed after a long pause"))
@@ -300,7 +304,7 @@ class Daemon:
             self.spawn(self.notify())
         if abs(t - self.saved_t) >= 10:
             self.saved_t = t
-            self.spawn(self.save())
+            self.save_soon()
         for s in (self.skips.get(self.vid) or ()) if self.cfg["sponsorblock"] else ():
             if s["start"] <= t < s["end"] - 1:
                 self.spawn(self.c.command("seek", s["end"], "absolute"))
@@ -308,15 +312,24 @@ class Daemon:
                 break
 
     # -------------------------------------------------------------- queue survives restarts
+    async def quit(self):
+        try:
+            await self.save()
+        finally:
+            await self.c.command("quit")
+
     def save_soon(self):
         """Save the queue after a burst of changes (a shuffle moves every track: one save, not a hundred)."""
+        self.save_again = True                             # (a save under way may have read the old queue)
         if self.saver is None or self.saver.done():
             self.saver = asyncio.ensure_future(self._save_soon())
             self.saver.add_done_callback(_report)
 
     async def _save_soon(self):
-        await asyncio.sleep(0.3)
-        await self.save()
+        while self.save_again:
+            self.save_again = False
+            await asyncio.sleep(0.3)
+            await self.save()
 
     async def save(self):
         if self.restoring:
@@ -339,7 +352,10 @@ class Daemon:
                 return                                     # (playing again: the observer saves that)
         meta = await self.c.get(mpv.META, {}) or {}
         ids = [yt.vid_of(e.get("filename", "")) for e in pl]
-        state = dict(pos=pos, time=await self.c.get("time-pos", 0) or 0,
+        t = await self.c.get("time-pos", 0) or 0
+        if self.rewound and self.rewound[0] == pos and abs(t - self.rewound[1]) < 1:
+            t = self.rewound[2]                            # not played since the restart: the spot it had (no 2 s drift)
+        state = dict(pos=pos, time=t,
                      items=[dict(id=v, **(meta.get(v) or {})) for v in ids if v])
         paths.write_json(paths.state("queue.json"), state)
 
@@ -364,7 +380,9 @@ class Daemon:
             for i, c in enumerate(loads):
                 c["flags"] = "append"
                 if i == pos and st.get("time"):
-                    c["options"] = dict(c["options"], start=str(max(0, int(st["time"]) - 2)))
+                    back = max(0, int(st["time"]) - 2)     # a little before: you hear where you were
+                    c["options"] = dict(c["options"], start=str(back))
+                    self.rewound = (pos, back, st["time"])
                 await self.c.command(c)
             if 0 <= pos < len(items):
                 await self.c.command("playlist-play-index", pos)
@@ -604,7 +622,7 @@ class Daemon:
         if not await self.c.get(chapters.FLAG, False):
             return
         chs, ci, _ = await self.loop_info()
-        for cmd in chapters.follow(chs, ci, await self.c.get("ab-loop-a", "no"), await self.c.get("ab-loop-b", "no")):
+        for cmd in chapters.refit(chs, ci, await self.c.get("ab-loop-a", "no"), await self.c.get("ab-loop-b", "no")):
             await self.c.command(*cmd)
 
     async def start_companion(self):
@@ -662,7 +680,8 @@ class Daemon:
         return self.accents[vid]
 
     async def queue_msg(self, window=24):
-        """The playlist from the current track on, for the widget: [{i, vid, title, artist, duration, thumb}]."""
+        """The playlist from the current track on, for the widget: (pos, count, [{i, vid, title, artist, duration,
+        thumb}] for the next `window`, every video id from the current one on)."""
         pl = await self.c.get("playlist", []) or []
         pos = next((i for i, e in enumerate(pl) if e.get("current")), -1)
         meta = await self.c.get(mpv.META, {}) or {}       # (one request, not one per row)
@@ -672,7 +691,7 @@ class Daemon:
             m = meta.get(vid) or {}
             out.append(dict(i=i, vid=vid, title=m.get("title") or pl[i].get("title") or vid, artist=m.get("sub", ""),
                             duration=m.get("duration") or 0, thumb=f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg" if vid else ""))
-        return pos, len(pl), out
+        return pos, len(pl), out, mpv._ids(pl[max(pos, 0):])
 
     async def cover_url(self, vid, thumb):
         """The cover as the companion should fetch it: from our cache on localhost once it is there."""
@@ -690,7 +709,8 @@ class Daemon:
         saved_ch = [i for i, c in enumerate(chs) if download.saved(vid, c, self.cfg)] if vid else []
         sp = await self.c.get("stream-path", "") if vid else ""
         lib = await asyncio.to_thread(self.saved_songs)
-        to_save = len(download.to_save(await self.up_next(), self.cfg))
+        left = download.to_save(q[3], self.cfg)            # (the same playlist snapshot as the rows)
+        to_save = 0 if left == [vid] else len(left)        # SAVE ALL: more than this song (its own ⤓ does that)
         return dict(download=d, saved=saved, saved_ch=saved_ch, sleep=self.sleep_label(), even=self.even, lyric=self.lyr_line or "",
                     library=[dict(i=k, vid=e["vid"], title=e["title"], artist=e["artist"], duration=e["duration"])
                              for k, e in enumerate(lib[:60])], offline=isinstance(sp, str) and sp.startswith("/"), dl_label=("⤓ " + (f"{d['pct']}%" if d["stage"] == "fetching" else "saving")
@@ -723,6 +743,9 @@ class Daemon:
             self.bcast_again = False
             await asyncio.sleep(0.05)
             msg = await self.state_msg()
+            if msg.get("vid") != (self.vid or ""):        # the track changed while it was built: build it again
+                self.bcast_again = True
+                continue
             msg["lyric"] = self.lyr_line or ""             # (the newest line: building the state took a moment)
             await self.push(msg)
 
@@ -742,6 +765,7 @@ class Daemon:
                     continue
                 if msg.get("cmd") == "hello":              # the app says what it understands
                     self.caps[writer] = msg
+                    print(f"hum daemon: companion says hello ({', '.join(k for k, v in msg.items() if v is True) or 'nothing more'})", flush=True)
                     if msg.get("lyrics") and self.vid and self.vid not in self.lyr and self.cfg.get("widget_lyrics", True):
                         self.spawn(self.load_lyrics(self.vid, await self.meta(self.vid)))   # the widget's lyric line
                     continue
@@ -829,6 +853,8 @@ class Daemon:
             self.spawn(self.set_sleep(arg or "cycle"))
         elif name == "hum-even":                           # V in the TUI, hum even on|off|toggle
             self.spawn(self.set_even(not self.even if arg in (None, "toggle") else arg == "on", tell=True))
+        elif name == "hum-quit":                           # hum quit, Q in the TUI: keep the spot, then stop
+            self.spawn(self.quit())
         elif name == "hum-saved":                          # saved by something else: offline knows it now
             self.spawn(self.publish_offline())
             self.spawn(self.broadcast())
@@ -1109,6 +1135,20 @@ def _history(n):
         except ValueError:
             pass
     return out
+
+
+def quit():
+    """Stop the player: through the daemon (it saves the spot first), straight to mpv if it doesn't."""
+    try:
+        c = mpv.Client(timeout=3)
+        c.command("script-message", "hum-quit")
+        end = time.monotonic() + 3
+        while time.monotonic() < end:
+            time.sleep(0.1)
+            c.command("get_property", "pause")             # raises once mpv is gone
+        c.command("quit")                                  # (still there: an older daemon, or a stuck one)
+    except (OSError, mpv.MpvError):
+        pass
 
 
 def wait_gone(timeout=15):

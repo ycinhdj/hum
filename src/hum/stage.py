@@ -286,10 +286,10 @@ class Stage(Widget):
         if lyr.get("synced"):
             lines = lyr["synced"]
             ms = int((pos or 0) * 1000)
-            key = (id(lines), len(lines), tw)              # wrapped once per song and width, not every frame
-            if getattr(self, "_wrap", (None,))[0] != key:
-                self._wrap = (key, [l[0] for l in lines], [textwrap.wrap(l[1] or "♪", tw) or ["♪"] for l in lines])
-            _, starts, wrapped = self._wrap
+            hit = getattr(self, "_wrap", None)             # wrapped once per song and width, not every frame
+            if not hit or hit[0] is not lines or hit[1] != tw:
+                hit = self._wrap = (lines, tw, [l[0] for l in lines], [textwrap.wrap(l[1] or "♪", tw) or ["♪"] for l in lines])
+            _, _, starts, wrapped = hit
             cur = bisect.bisect_right(starts, ms) - 1
             anchor = top + max(1, area // 3)
             y = anchor

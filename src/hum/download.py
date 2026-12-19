@@ -338,16 +338,29 @@ def present(cfg=None):
     return _listing[2]
 
 
+_have = (None, frozenset())
+
+
+def have(cfg=None):
+    """The keys of what is saved and still in the folder; worked out again only when either changed."""
+    global _have
+    idx, names = index(cfg), present(cfg)
+    stamp = (id(idx), _stamp(_index_file()), _stamp(target_dir(cfg)))
+    if _have[0] != stamp:
+        _have = (stamp, frozenset(k for k, f in idx.items() if f in names))
+    return _have[1]
+
+
 def saved(vid, chapter=None, cfg=None):
     """Is this video (or this chapter of it) in the download folder? (✓) Fresh in every process: both the
     index and the listing are re-read as soon as their files change."""
-    f = index(cfg).get(key(vid, chapter))
-    return bool(f) and f in present(cfg)
+    return key(vid, chapter) in have(cfg)
 
 
 def to_save(vids, cfg=None):
     """The songs among vids (in order, once each) not saved yet: what "save everything up next" would fetch."""
-    return [v for v in dict.fromkeys(vids) if v and not saved(v, cfg=cfg)]
+    done = have(cfg)
+    return [v for v in dict.fromkeys(vids) if v and v not in done]
 
 
 def offline(cfg=None):

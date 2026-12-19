@@ -113,6 +113,9 @@ async def _download(kind, i):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if not argv or argv[0] in ("ui", "tui", "daemon"):   # (their own errors, with their tracebacks)
+        return _main(argv)
     try:
         return _main(argv)
     except mpv.MpvError as e:                              # e.g. a seek before the song has loaded
@@ -179,7 +182,7 @@ def _main(argv=None):
 
     if cmd == "quit":
         if daemon.running():
-            mpv.Client().command("quit")
+            daemon.quit()
             daemon.wait_gone()                             # so `hum quit; hum play` restarts cleanly
         return
     if cmd in ("status", "queue") and not daemon.running():
