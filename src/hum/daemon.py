@@ -132,6 +132,7 @@ class Daemon:
         self.sleep = None                                  # the sleep timer: {"at": monotonic deadline} or {"song": vid}
         self.fading = False                                # the sleep timer's fade: its volumes are not the user's
         self.bcast_again = False
+        self.saver = None                                  # the queue save on its way
         self.bcast = None                                  # the state broadcast on its way (bursts become one)
 
     # -------------------------------------------------------------- lifecycle
@@ -160,8 +161,8 @@ class Daemon:
         await self.c.observe("pause", self.on_pause)
         await self.c.observe("idle-active", self.on_idle)
         await self.c.observe("volume", self.on_volume)
-        await self.c.observe("playlist", lambda *_: (self.spawn(self.save()), self.spawn(self.broadcast())))
-        await self.c.observe("playlist-pos", lambda *_: (self.spawn(self.save()), self.spawn(self.broadcast())))
+        await self.c.observe("playlist", lambda *_: (self.save_soon(), self.spawn(self.broadcast())))
+        await self.c.observe("playlist-pos", lambda *_: (self.save_soon(), self.spawn(self.broadcast())))
         await self.c.observe("playlist-pos", lambda *_: self.spawn(self.check_autoplay()))
         await self.c.observe("playlist-count", lambda *_: self.spawn(self.check_autoplay()))
         await self.c.observe("time-pos/full", self.on_time)
@@ -307,6 +308,16 @@ class Daemon:
                 break
 
     # -------------------------------------------------------------- queue survives restarts
+    def save_soon(self):
+        """Save the queue after a burst of changes (a shuffle moves every track: one save, not a hundred)."""
+        if self.saver is None or self.saver.done():
+            self.saver = asyncio.ensure_future(self._save_soon())
+            self.saver.add_done_callback(_report)
+
+    async def _save_soon(self):
+        await asyncio.sleep(0.3)
+        await self.save()
+
     async def save(self):
         if self.restoring:
             return
@@ -584,6 +595,17 @@ class Daemon:
     def on_duration(self, _, d):
         self.duration = d
         self.spawn(self.broadcast())
+        if d:
+            self.spawn(self.loop_fits())
+
+    async def loop_fits(self):
+        """The length is known now: a chapter loop set before it (the last chapter's end was unknown, so its loop
+        was half a second) gets its real end."""
+        if not await self.c.get(chapters.FLAG, False):
+            return
+        chs, ci, _ = await self.loop_info()
+        for cmd in chapters.follow(chs, ci, await self.c.get("ab-loop-a", "no"), await self.c.get("ab-loop-b", "no")):
+            await self.c.command(*cmd)
 
     async def start_companion(self):
         """Listen for the companion app on localhost and ask Android to start it (a no-op if it isn't installed)."""
@@ -668,12 +690,13 @@ class Daemon:
         saved_ch = [i for i, c in enumerate(chs) if download.saved(vid, c, self.cfg)] if vid else []
         sp = await self.c.get("stream-path", "") if vid else ""
         lib = await asyncio.to_thread(self.saved_songs)
+        to_save = len(download.to_save(await self.up_next(), self.cfg))
         return dict(download=d, saved=saved, saved_ch=saved_ch, sleep=self.sleep_label(), even=self.even, lyric=self.lyr_line or "",
                     library=[dict(i=k, vid=e["vid"], title=e["title"], artist=e["artist"], duration=e["duration"])
                              for k, e in enumerate(lib[:60])], offline=isinstance(sp, str) and sp.startswith("/"), dl_label=("⤓ " + (f"{d['pct']}%" if d["stage"] == "fetching" else "saving")
                                           + (f" {d['batch'][0]}/{d['batch'][1]}" if d.get("batch") else "")
                                           + (f" +{d['queued']}" if d.get("queued") else "")) if d else "",
-                    batch=[self.batch["k"], self.batch["n"]] if self.batch else None,
+                    batch=[self.batch["k"], self.batch["n"]] if self.batch else None, to_save=to_save,
                     chapters=chs, chapter=ci, loop_mode=lm, chapter_label=chapters.label(chs, ci),
                     loop_a=await self.c.get("ab-loop-a", "no") if lm == "chapter" else None,
                     loop_b=await self.c.get("ab-loop-b", "no") if lm == "chapter" else None,
@@ -823,14 +846,7 @@ class Daemon:
                 ev.set()
             return await self.tell("stopping the queue download…", src, done=True)
         self.batch = dict(k=0, n=0, cancel=False, vid=None)   # claimed before any await: a double tap is a stop
-        vids = []
-        pl = await self.c.get("playlist", []) or []
-        pos = next((i for i, e in enumerate(pl) if e.get("current")), 0)
-        for e in pl[pos:]:                                 # what plays from now on (UP NEXT), not what was played
-            v = yt.vid_of(e.get("filename", ""))
-            if v and v not in vids:
-                vids.append(v)
-        todo = [v for v in vids if not download.saved(v, cfg=self.cfg)]
+        todo = download.to_save(await self.up_next(), self.cfg)
         if not todo:
             self.batch = None
             return await self.tell("everything up next is saved already", src, done=True)
@@ -851,6 +867,12 @@ class Daemon:
             self.set_dl(None)
         await self.tell(f"queue: saved {got} of {len(todo)}" + (f", {failed} failed" if failed else "")
                         + (" (stopped)" if stopped else ""), src, error=bool(failed) and not got, done=True)
+
+    async def up_next(self):
+        """The video ids from the one playing on (what "everything up next" means), in order."""
+        pl = await self.c.get("playlist", []) or []
+        pos = next((i for i, e in enumerate(pl) if e.get("current")), 0)
+        return mpv._ids(pl[pos:])
 
     async def download(self, kind, i=None, src="tui", vid=None, quiet=False):
         """Save the song, or chapter i (default: the one playing), to Music/hum; say how it went where it was asked.

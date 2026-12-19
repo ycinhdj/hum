@@ -315,3 +315,42 @@ def test_cover_lookup_not_retried_offline(monkeypatch, tmp_path):
     n = len(calls)
     assert art.fetch("ZZZZZZZZZZZ") is None and art.best_url("ZZZZZZZZZZZ").endswith("mqdefault.jpg")
     assert len(calls) == n                                   # no second round of requests within 2 minutes
+
+
+def test_companion_protocol_old_and_new_apps():
+    """Apps that said hello get lyric lines and states with the line; older apps get neither (they took any
+    line with "lyric" for a lyric line, so a state carrying it froze their widget)."""
+    import asyncio as _a
+    import json as _json
+    from hum import daemon
+
+    class W:
+        def __init__(self):
+            self.out = []
+
+        def write(self, b):
+            self.out.append(_json.loads(b))
+
+        async def drain(self):
+            pass
+
+    d = daemon.Daemon.__new__(daemon.Daemon)
+    new, old = W(), W()
+    d.companions, d.caps = {new, old}, {new: {"cmd": "hello", "lyrics": True}}
+
+    async def go():
+        await d.push(dict(playing=True, title="T", lyric="la"))
+        await d.push(dict(lyric="la la", vid="AAAAAAAAAAA"), need="lyrics")
+        await d.push(dict(toast="saved"))
+    _a.run(go())
+    assert new.out == [dict(playing=True, title="T", lyric="la"), dict(lyric="la la", vid="AAAAAAAAAAA"), dict(toast="saved")]
+    assert old.out == [dict(playing=True, title="T"), dict(toast="saved")]
+
+
+def test_to_save_counts_each_unsaved_song_once(tmp_path, monkeypatch):
+    from hum import download as d
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    (tmp_path / "Chan - Song.opus").write_bytes(b"x")
+    d.save_index({"AAAAAAAAAAA": "Chan - Song.opus"})
+    cfg = {"download_dir": str(tmp_path)}
+    assert d.to_save(["AAAAAAAAAAA", "BBBBBBBBBBB", None, "BBBBBBBBBBB", "CCCCCCCCCCC"], cfg) == ["BBBBBBBBBBB", "CCCCCCCCCCC"]

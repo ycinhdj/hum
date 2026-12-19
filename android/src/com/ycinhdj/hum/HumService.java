@@ -69,28 +69,42 @@ public class HumService extends Service {
     long clockBase = 0;
     double clockPos = -1;
     long widgetAt = 0;
-    final Runnable widgetNow = () -> { widgetAt = SystemClock.elapsedRealtime(); Widget.updateAll(this); };
+    final Runnable widgetNow = () -> { widgetAt = SystemClock.elapsedRealtime(); flush(); Widget.updateAll(this); };
     long lyricAt;
+    JSONObject last;                                       // the newest state: kept here, written out when the widget draws
+    boolean unsaved;
+    final java.util.concurrent.ExecutorService thumbsPool = java.util.concurrent.Executors.newSingleThreadExecutor();
+    volatile Set<String> thumbsWanted = new HashSet<>();
+    String metaSig = "", noteSig = "", playSig = "";
+    long playPos, playAt;
+
+    /** Write the newest state where the widget reads it (once per redraw, not once per message). */
+    void flush() {
+        if (unsaved && last != null) {
+            Widget.save(this, last);
+            unsaved = false;
+        }
+    }
 
     /** A new lyric line: into the widget's state, and on screen (only while it is on, at most every 2 s). */
     void lyric(String line, String forVid) {
-        if (!forVid.equals(vid)) return;
+        if (!running || !forVid.equals(vid) || last == null) return;
         try {
-            JSONObject st = Widget.load(this);
-            if (line.equals(st.optString("lyric"))) return;
-            st.put("lyric", line);
-            Widget.save(this, st);
+            if (line.equals(last.optString("lyric"))) return;
+            last.put("lyric", line);
+            unsaved = true;
         } catch (Exception e) {
             return;
         }
         android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
         if (pm != null && !pm.isInteractive()) return;     // the next redraw (screen on) shows it
+        if (!Widget.showsLyrics(this)) return;             // no widget big enough to show it: nothing to redraw
         long now = SystemClock.elapsedRealtime(), wait = Math.max(0, lyricAt + 2000 - now);
         main.removeCallbacks(lyricNow);
         main.postDelayed(lyricNow, wait);
     }
 
-    final Runnable lyricNow = () -> { lyricAt = SystemClock.elapsedRealtime(); Widget.updateAll(this); };
+    final Runnable lyricNow = () -> { lyricAt = SystemClock.elapsedRealtime(); flush(); Widget.updateAll(this); };
     volatile boolean running = true;
     Thread link;
 
@@ -208,6 +222,7 @@ public class HumService extends Service {
             send("{\"cmd\":\"download\",\"kind\":\"chapter\",\"i\":" + i + "}");
         } else if ("list-queue".equals(a) || "list-chapters".equals(a) || "list-saved".equals(a)) {                          // the widget's list tabs
             Prefs.setList(this, a.substring(5));
+            flush();
             Widget.updateAll(this);
         }
         return START_NOT_STICKY;
@@ -270,6 +285,7 @@ public class HumService extends Service {
     }
 
     void apply(JSONObject j) {
+        if (!running) return;                              // (a message that came in as the service stopped)
         String newVid = j.optString("vid", "");
         title = j.optString("title", newVid);
         artist = j.optString("artist", "");
@@ -294,6 +310,34 @@ public class HumService extends Service {
         widget(j, newVid);
         boolean auto = j.optBoolean("autoplay");
         String lm = Widget.loopMode(j);
+        // the session's position runs on by itself: tell it again only when something else changed, or it jumped
+        long now = SystemClock.elapsedRealtime(), expect = playPos + (playing ? now - playAt : 0);
+        String ps = vid + playing + auto + lm;
+        if (ps.equals(playSig) && Math.abs(pos - expect) < 1500) {
+            notifyCard();
+        } else {
+            playSig = ps;
+            playPos = pos;
+            playAt = now;
+            playbackState(auto, lm, pos);
+            notifyCard();
+        }
+        try {
+            chapters(j);
+        } catch (Throwable e) {                            // never take the media card down with it; say what broke
+            report(e);
+        }
+    }
+
+    /** The media notification, rebuilt only when what it shows changed. */
+    void notifyCard() {
+        String ns = title + "\u0000" + artist + "\u0000" + playing + "\u0000" + System.identityHashCode(art);
+        if (ns.equals(noteSig)) return;
+        noteSig = ns;
+        nm.notify(NOTE, build());
+    }
+
+    void playbackState(boolean auto, String lm, long pos) {
         session.setPlaybackState(new PlaybackState.Builder()
                 .addCustomAction(new PlaybackState.CustomAction.Builder("autoplay",
                         auto ? "Radio autoplay: on" : "Radio autoplay: off", auto ? R.drawable.w_auto : R.drawable.w_auto_off).build())
@@ -306,12 +350,6 @@ public class HumService extends Service {
                 .setState(vid.isEmpty() ? PlaybackState.STATE_STOPPED : playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
                         pos, playing ? 1f : 0f, SystemClock.elapsedRealtime())
                 .build());
-        nm.notify(NOTE, build());
-        try {
-            chapters(j);
-        } catch (Throwable e) {                            // never take the media card down with it; say what broke
-            report(e);
-        }
     }
 
     void report(Throwable e) {
@@ -348,23 +386,23 @@ public class HumService extends Service {
         RemoteViews small = new RemoteViews(getPackageName(), R.layout.n_chapters);
         RemoteViews big = new RemoteViews(getPackageName(), R.layout.n_chapters_big);
         String name = cur >= 0 && cur < chs.length() ? chs.optJSONObject(cur).optString("title") : "";
-        String song = name, by = "";
-        int dash = name.indexOf(" - ");
-        if (dash > 0 && dash < name.length() - 3) {
-            song = name.substring(0, dash).trim();
-            by = name.substring(dash + 3).trim();
-        }
+        String[] sb = Widget.credit(name);
+        String song = sb[0], by = sb[1];
         String head = cur >= 0 ? (cur + 1) + "/" + chs.length() + "  " + song : chs.length() + " chapters";
         for (RemoteViews v : new RemoteViews[]{small, big}) {
             v.setTextViewText(R.id.ch_name, (lm.equals("chapter") ? "⟲ " : "") + head);
-            int n = Math.min(chs.length(), 60);            // past 60 they would be too thin to tap anyway
-            for (int k = 0; k < n; k++) {
+            // at most 60 segments (thinner ones can't be tapped): a longer mix shows the 60 around the chapter playing
+            int n = Math.min(chs.length(), 60);
+            int from = Math.max(0, Math.min(cur - n / 2, chs.length() - n));
+            double span = chs.length() > n ? chs.optJSONObject(from + n - 1).optDouble("end", 0) - chs.optJSONObject(from).optDouble("start", 0) : dur;
+            if (span <= 0) span = dur;
+            for (int k = from; k < from + n; k++) {
                 JSONObject c = chs.optJSONObject(k);
-                boolean last = k == n - 1;
+                boolean last = k == from + n - 1;
                 RemoteViews seg = new RemoteViews(getPackageName(), last ? R.layout.n_seg_last : R.layout.n_seg);
                 if (chapterLevel >= 2) break;
                 if (!last && chapterLevel == 0 && Build.VERSION.SDK_INT >= 31) {
-                    double w = (c.optDouble("end", 0) - c.optDouble("start", 0)) / dur * barPx;
+                    double w = (c.optDouble("end", 0) - c.optDouble("start", 0)) / span * barPx;
                     seg.setViewLayoutWidth(R.id.seg, (float) Math.max(3 * dm.density, w), android.util.TypedValue.COMPLEX_UNIT_PX);
                 }
                 int col = k < cur ? (accent & 0xFFFFFF) | 0x80000000 : k == cur ? accent : 0x50888888;
@@ -421,7 +459,7 @@ public class HumService extends Service {
 
     /** Android drops a custom notification it can't draw, silently: check it is there, else try a simpler one. */
     final Runnable chapterCheck = () -> {
-        if (chapterSig.isEmpty() || chapterState == null || chapterLevel >= 3 || !nm.areNotificationsEnabled()) return;
+        if (!running || chapterSig.isEmpty() || chapterState == null || chapterLevel >= 3 || !nm.areNotificationsEnabled()) return;
         for (android.service.notification.StatusBarNotification sb : nm.getActiveNotifications())
             if (sb.getId() == CHAPTERS_NOTE) return;
         chapterLevel++;
@@ -434,6 +472,9 @@ public class HumService extends Service {
     };
 
     void publishMeta() {
+        String ms = title + "\u0000" + artist + "\u0000" + album + "\u0000" + duration + "\u0000" + System.identityHashCode(art);
+        if (ms.equals(metaSig)) return;                    // (the cover goes over binder: only when it changed)
+        metaSig = ms;
         MediaMetadata.Builder m = new MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, title)
                 .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
@@ -455,16 +496,16 @@ public class HumService extends Service {
                     int side = Math.min(b.getWidth(), b.getHeight());   // video thumbs are 16:9: keep the square middle
                     final Bitmap sq = Bitmap.createBitmap(b, (b.getWidth() - side) / 2, (b.getHeight() - side) / 2, side, side);
                     synchronized (coverLock) {          // the widget's cover files: only for the song still playing
-                        if (!forVid.equals(vid)) return;    // (a ⏭ then ⏮: the skipped song's cover arrives late)
+                        if (!running || !forVid.equals(vid)) return;    // (a ⏭ then ⏮: the skipped song's cover arrives late)
                         Widget.saveCover(this, sq, forVid);
                     }
                     main.post(() -> {
-                        if (!forVid.equals(vid)) return;
+                        if (!running || !forVid.equals(vid)) return;
                         main.removeCallbacks(widgetNow);
                         widgetNow.run();
                         art = sq;
                         publishMeta();
-                        nm.notify(NOTE, build());
+                        notifyCard();
                         if (chapterState != null && !chapterSig.isEmpty()) {   // put the new cover on the Chapters notification
                             chapterSig = "";
                             try {
@@ -488,7 +529,8 @@ public class HumService extends Service {
             j.put("at", now);                              // the widget's clock counts from here
         } catch (Exception ignored) {
         }
-        Widget.save(this, j);
+        last = j;
+        unsaved = true;
         // the clock's start: redraw when it jumps (a seek, a chapter loop wrapping), not as it runs
         long base = now - (long) (j.optDouble("position", 0) * 1000);
         double pos = j.optDouble("position", 0);
@@ -497,7 +539,7 @@ public class HumService extends Service {
         clockPos = pos;
         JSONArray q = j.optJSONArray("queue");
         StringBuilder sig = new StringBuilder(forVid).append(j.optBoolean("playing")).append(j.optBoolean("autoplay")).append(Widget.loopMode(j)).append(j.optInt("index")).append(j.optInt("count"))
-                .append('⤓').append(j.optString("dl_label")).append(j.optBoolean("saved")).append(j.optJSONArray("saved_ch")).append(j.optBoolean("offline")).append(j.optJSONArray("batch")).append(j.optString("sleep")).append('§').append(j.optInt("chapter", -1)).append('/').append(j.optJSONArray("chapters") == null ? 0 : j.optJSONArray("chapters").length());
+                .append('⤓').append(j.optString("dl_label")).append(j.optBoolean("saved")).append(j.optJSONArray("saved_ch")).append(j.optBoolean("offline")).append(j.optJSONArray("batch")).append(j.optInt("to_save")).append(j.optString("sleep")).append('§').append(j.optInt("chapter", -1)).append('/').append(j.optJSONArray("chapters") == null ? 0 : j.optJSONArray("chapters").length());
         if (q != null) for (int k = 0; k < q.length(); k++) sig.append(q.optJSONObject(k).optString("vid"));
         JSONArray lib = j.optJSONArray("library");
         sig.append('♫');
@@ -515,15 +557,20 @@ public class HumService extends Service {
         }                                                  // (else: a redraw already on its way stays on its way)
     }
 
-    /** Small rounded covers for the widget's up-next list, cached as files; stale ones are dropped. */
+    /** Small rounded covers for the widget's up-next list, cached as files; stale ones are dropped. One worker, in
+     *  order; nothing at all without a widget on the home screen. */
     void fetchThumbs(JSONArray q, JSONArray lib) {
-        if (q == null && lib == null) return;
+        if (q == null && lib == null || !Widget.any(this)) return;
         final Set<String> want = new HashSet<>();
         if (q != null) for (int k = 1; k < q.length() && k <= Widget.QUEUE_MAX; k++) want.add(q.optJSONObject(k).optString("vid"));
         if (lib != null) for (int k = 0; k < lib.length() && k < Widget.SAVED_MAX; k++) want.add(lib.optJSONObject(k).optString("vid"));
-        new Thread(() -> {
+        if (want.equals(thumbsWanted)) return;             // (the same lists: done, or on its way)
+        thumbsWanted = want;
+        thumbsPool.execute(() -> {
+            if (want != thumbsWanted) return;              // a newer list came: that job does it
             boolean got = false;
             for (String v : want) {
+                if (!running) return;
                 File f = Widget.file(this, "t_" + v + ".png");
                 if (v.isEmpty() || f.exists()) continue;
                 try {
@@ -541,10 +588,13 @@ public class HumService extends Service {
                 } catch (Exception ignored) {
                 }
             }
-            File[] old = Widget.file(this, "x").getParentFile().listFiles((d, n) -> n.startsWith("t_"));
-            if (old != null) for (File f : old) if (!want.contains(f.getName().substring(2, f.getName().length() - 4))) f.delete();
-            if (got) main.post(widgetNow);
-        }).start();
+            Set<String> keep = thumbsWanted;               // prune against the newest lists only
+            if (keep == want) {
+                File[] old = Widget.file(this, "x").getParentFile().listFiles((d, n) -> n.startsWith("t_"));
+                if (old != null) for (File f : old) if (!keep.contains(f.getName().substring(2, f.getName().length() - 4))) f.delete();
+            }
+            if (got && running) main.post(widgetNow);
+        });
     }
 
     PendingIntent action(String a) {
@@ -573,6 +623,9 @@ public class HumService extends Service {
     public void onDestroy() {
         running = false;
         writer.shutdown();
+        thumbsPool.shutdownNow();
+        for (Runnable r : new Runnable[]{widgetNow, lyricNow, chapterCheck, reloadAudio}) main.removeCallbacks(r);
+        flush();
         JSONObject last = Widget.load(this);                // hum went away: the widget shows the last song, paused
         try {
             last.put("connected", false);

@@ -421,13 +421,16 @@ class HumApp(App):
             self.query_one(Bar).refresh()
             if cur in ("now", "lyrics"):
                 self.query_one(f"#{cur}", Stage).refresh()
-        if "queue" in self.dirty:
-            self.fill_queue()
-        if "chapters" in self.dirty:
-            self.fill_chapters()
+        later = set()                                      # lists out of sight are filled when they are shown
+        for name, fill in (("queue", self.fill_queue), ("chapters", self.fill_chapters)):
+            if name in self.dirty:
+                if cur == name:
+                    fill()
+                else:
+                    later.add(name)
         if "now" in self.dirty:
             self.set_accent()
-        self.dirty.clear()
+        self.dirty = later
 
     def track_changed(self, vid):
         self.fetch_track_extras(vid)
@@ -493,11 +496,15 @@ class HumApp(App):
         self.query_one(Tabs).render_tabs(key)
         target = dict(browse="#results", queue="#queue-list", history="#history-list", chapters="#chapter-list",
                       saved="#saved-list").get(key)
+        if key == "queue" and "queue" in self.dirty:
+            self.dirty.discard("queue")
+            self.fill_queue()
         if key == "history":
             self.fill_history()
         if key == "saved":
             self.fill_saved()
         if key == "chapters":
+            self.dirty.discard("chapters")
             self.fill_chapters()
             ol = self.query_one("#chapter-list", ChapterList)
             cur = self.st.get("chapter")
@@ -801,11 +808,14 @@ class HumApp(App):
         pos = self.st.get("playlist-pos") or 0
         cnt = self.st.get("playlist-count") or 0
         import random
-        idx = list(range(pos + 1, cnt))
-        random.shuffle(idx)
-        # move each picked entry to the end, in the shuffled order
-        for k, i in enumerate(idx):
-            await self.c.command("playlist-move", i - sum(1 for j in idx[:k] if j < i), cnt)
+        # Fisher-Yates in place: for each spot after the current track, move a random later entry there.
+        # The commands go out together (mpv runs them in order): one round trip, not one per track.
+        moves = []
+        for t in range(pos + 1, cnt - 1):
+            r = random.randrange(t, cnt)
+            if r != t:
+                moves.append(self.c.command("playlist-move", r, t))
+        await asyncio.gather(*moves, return_exceptions=True)
         self.notify("shuffled upcoming tracks", timeout=2)
 
     # ------------------------------------------------------------------ saved
@@ -1050,12 +1060,14 @@ class HumApp(App):
         choices.append(("song", "⤓ the whole video" if choices else "⤓ this song", title))
         pl = self.st.get("playlist") or []
         pos = next((k for k, e in enumerate(pl) if e.get("current")), 0)
-        n = len({yt.vid_of(e.get("filename", "")) for e in pl[pos:]} - {None, ""})   # up next, this one included
+        from . import download
+        left = download.to_save(mpv._ids(pl[pos:]), self.cfg)   # up next (this one included) not saved yet
+        n = len(left)
         d = self.st.get("download")
         if isinstance(d, dict) and d.get("batch"):
             choices.append(("queue", "■ stop the queue download", f"at {d['batch'][0]} of {d['batch'][1]}"))
-        elif n > 1:
-            choices.append(("queue", "⤓ everything up next", f"{n} songs from this one on, the saved ones skipped"))
+        elif left and left != [self.st.get("vid")]:        # (more than this song alone: its own ⤓ covers that)
+            choices.append(("queue", "⤓ everything up next", f"{n} song{'s' * (n > 1)} not saved yet, from this one on"))
         if len(choices) == 1:
             self.download("song")
             return

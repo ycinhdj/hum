@@ -113,6 +113,15 @@ async def _download(kind, i):
 
 
 def main(argv=None):
+    try:
+        return _main(argv)
+    except mpv.MpvError as e:                              # e.g. a seek before the song has loaded
+        raise SystemExit(f"hum: the player said no ({e})")
+    except ConnectionError:
+        raise SystemExit("hum: the player went away")
+
+
+def _main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if not argv or argv[0] in ("ui", "tui"):
         from .tui import run

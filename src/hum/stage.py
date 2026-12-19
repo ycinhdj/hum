@@ -224,10 +224,12 @@ class Stage(Widget):
         # buttons: radio · prev · play/pause · next · loop · download
         paused = st.get("pause")
         play = " ▶ " if paused else " ❚❚ "
+        dl = a.dl_label()
+        saved = not dl and a.song_saved()                  # (asked once a frame)
         items = [("∞", "autoplay", acc if st.get("autoplay") else DIM), ("|◀", "prev", WHITE),
                  (play, "toggle", None), ("▶|", "next", WHITE),
                  ("⟲¹" if loop else "⟲", "loop", acc if (loop or st.get("loop-file") == "inf") else DIM),
-                 (a.dl_label() or ("✓" if a.song_saved() else "⤓"), "download", acc if a.dl_label() or a.song_saved() else DIM)]
+                 (dl or ("✓" if saved else "⤓"), "download", acc if dl or saved else DIM)]
         gap = 5 if tw >= 40 else 3
         total = sum(cell_len(s) for s, _, _ in items) + gap * (len(items) - 1)
         x = tx + (tw - total) // 2 if not landscape else tx
@@ -284,9 +286,11 @@ class Stage(Widget):
         if lyr.get("synced"):
             lines = lyr["synced"]
             ms = int((pos or 0) * 1000)
-            cur = bisect.bisect_right([l[0] for l in lines], ms) - 1
-            # wrap every line, then place the current one a third of the way down
-            wrapped = [textwrap.wrap(l[1] or "♪", tw) or ["♪"] for l in lines]
+            key = (id(lines), len(lines), tw)              # wrapped once per song and width, not every frame
+            if getattr(self, "_wrap", (None,))[0] != key:
+                self._wrap = (key, [l[0] for l in lines], [textwrap.wrap(l[1] or "♪", tw) or ["♪"] for l in lines])
+            _, starts, wrapped = self._wrap
+            cur = bisect.bisect_right(starts, ms) - 1
             anchor = top + max(1, area // 3)
             y = anchor
             for i in range(max(cur, 0), len(lines)):

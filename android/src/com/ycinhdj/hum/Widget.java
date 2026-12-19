@@ -82,9 +82,19 @@ public class Widget extends AppWidgetProvider {
         tmp.renameTo(file(c, name));
     }
 
+    static final Map<String, Object[]> decoded = new HashMap<>();   // name -> {lastModified, Bitmap}: decode once
+
     static Bitmap loadImage(Context c, String name) {
         File f = file(c, name);
-        return f.exists() ? BitmapFactory.decodeFile(f.getPath()) : null;
+        long t = f.lastModified() * 31 + f.length();       // (0: not there; the size too: two saves in one tick)
+        synchronized (decoded) {
+            Object[] hit = decoded.get(name);
+            if (hit != null && (long) hit[0] == t) return (Bitmap) hit[1];
+            Bitmap b = t != 0 ? BitmapFactory.decodeFile(f.getPath()) : null;
+            if (decoded.size() > 120) decoded.clear();
+            decoded.put(name, new Object[]{t, b});
+            return b;
+        }
     }
 
     /** The cover for the widget: sharp and rounded at `size` px, plus a soft blurred copy for the backdrop. */
@@ -124,6 +134,44 @@ public class Widget extends AppWidgetProvider {
         if (ids.length > 0) render(c, m, ids);
     }
 
+    static final SizeF[] SIZES = Build.VERSION.SDK_INT >= 31 ? new SizeF[]{new SizeF(40, 40), new SizeF(110, 110),
+            new SizeF(180, 40), new SizeF(180, 150), new SizeF(170, 200)} : null;
+    static final int[] LAYOUTS = {R.layout.w_tiny, R.layout.w_square, R.layout.w_strip, R.layout.w_card, R.layout.w_full};
+
+    /** Which of the layouts Android can pick for this widget: for each size it is shown at (portrait, landscape),
+     *  the biggest that fits. Building only those (often one) instead of all five saves most of the work. */
+    static java.util.Set<Integer> layoutsFor(android.os.Bundle o) {
+        java.util.Set<Integer> out = new java.util.TreeSet<>();
+        java.util.ArrayList<SizeF> shown = Build.VERSION.SDK_INT >= 31 ? o.getParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES) : null;
+        if (shown == null || shown.isEmpty()) {
+            for (int k = 0; k < LAYOUTS.length; k++) out.add(k);
+            return out;
+        }
+        for (SizeF z : shown) {
+            int best = -1, smallest = 0;
+            for (int k = 0; k < SIZES.length; k++) {
+                SizeF f = SIZES[k];
+                if (f.getWidth() * f.getHeight() < SIZES[smallest].getWidth() * SIZES[smallest].getHeight()) smallest = k;
+                if (f.getWidth() <= z.getWidth() + 0.5f && f.getHeight() <= z.getHeight() + 0.5f
+                        && (best < 0 || f.getWidth() * f.getHeight() > SIZES[best].getWidth() * SIZES[best].getHeight())) best = k;
+            }
+            out.add(best >= 0 ? best : smallest);
+        }
+        return out;
+    }
+
+    /** Can any widget show the lyric line (the full layout)? Lyric redraws are for those only. */
+    static boolean showsLyrics(Context c) {
+        AppWidgetManager m = AppWidgetManager.getInstance(c);
+        for (int id : m.getAppWidgetIds(new ComponentName(c, Widget.class)))
+            if (layoutsFor(m.getAppWidgetOptions(id)).contains(4)) return true;
+        return false;
+    }
+
+    static boolean any(Context c) {
+        return AppWidgetManager.getInstance(c).getAppWidgetIds(new ComponentName(c, Widget.class)).length > 0;
+    }
+
     static void render(Context c, AppWidgetManager m, int[] ids) {
         JSONObject s = load(c);
         Images img = new Images(c, s.optString("vid", ""));
@@ -132,11 +180,8 @@ public class Widget extends AppWidgetProvider {
             int w = m.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250);   // dp, portrait
             if (Build.VERSION.SDK_INT >= 31) {
                 Map<SizeF, RemoteViews> sizes = new HashMap<>();
-                sizes.put(new SizeF(40, 40), build(c, s, img, R.layout.w_tiny, w));
-                sizes.put(new SizeF(110, 110), build(c, s, img, R.layout.w_square, w));
-                sizes.put(new SizeF(180, 40), build(c, s, img, R.layout.w_strip, w));
-                sizes.put(new SizeF(180, 150), build(c, s, img, R.layout.w_card, w));
-                sizes.put(new SizeF(170, 200), build(c, s, img, R.layout.w_full, w));
+                for (int k : layoutsFor(m.getAppWidgetOptions(id)))   // only the ones this widget's sizes can show
+                    sizes.put(SIZES[k], build(c, s, img, LAYOUTS[k], w));
                 v = new RemoteViews(sizes);
             } else {
                 int h = m.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT);
@@ -400,7 +445,8 @@ public class Widget extends AppWidgetProvider {
             // SAVE ALL on Up next: save what plays from now on; while it runs, "STOP 3/12" (a tap stops it)
             JSONArray b = s.optJSONArray("batch");
             boolean running = b != null && b.length() == 2;
-            v.setViewVisibility(R.id.q_dl, has && (running || (showQ && s.optInt("count") > 1)) ? View.VISIBLE : View.GONE);
+            int left = s.has("to_save") ? s.optInt("to_save") : s.optInt("count") > 1 ? 2 : 0;   // songs up next not saved
+            v.setViewVisibility(R.id.q_dl, has && (running || (showQ && left > 0)) ? View.VISIBLE : View.GONE);
             v.setTextViewText(R.id.q_dl, running ? "STOP " + b.optInt(0) + "/" + b.optInt(1) : "SAVE ALL");
             v.setTextColor(R.id.q_dl, running ? lighten(accent) : 0x99FFFFFF);
             v.setOnClickPendingIntent(R.id.q_dl, cmd(c, "queue-download"));
@@ -454,13 +500,8 @@ public class Widget extends AppWidgetProvider {
             RemoteViews row = new RemoteViews(c.getPackageName(), R.layout.w_chrow);
             row.setTextViewText(R.id.row_num, now ? "▶" : String.valueOf(k + 1));
             row.setTextColor(R.id.row_num, now ? lit : 0x77FFFFFF);
-            String name = ch.optString("title"), by = "";
-            int dash = name.indexOf(" - ");                // "Song - Artist" (the usual mix tracklist): two lines
-            if (dash < 0) dash = name.indexOf(" – ");
-            if (dash > 0 && dash < name.length() - 3) {
-                by = name.substring(dash + 3).trim();
-                name = name.substring(0, dash).trim();
-            }
+            String[] sb = credit(ch.optString("title"));   // "Song - Artist" (the usual mix tracklist): two lines
+            String name = sb[0], by = sb[1];
             row.setTextViewText(R.id.row_title, name);
             row.setTextColor(R.id.row_title, now ? lit : 0xFFFFFFFF);
             row.setTextViewText(R.id.row_artist, by);
@@ -547,6 +588,15 @@ public class Widget extends AppWidgetProvider {
 
     /** "Teardrop (feat. Elizabeth Fraser)" by "Massive Attack" -> "Teardrop" by "Massive Attack, Elizabeth Fraser":
      *  the title fits, and nothing is lost. */
+    /** A mix's chapter name "Song - Artist" (or with –, —) as {song, artist}; else {name, ""}. Like hum's split_song. */
+    static String[] credit(String name) {
+        for (String d : new String[]{" - ", " – ", " — "}) {
+            int i = name.indexOf(d);
+            if (i > 0 && i < name.length() - d.length()) return new String[]{name.substring(0, i).trim(), name.substring(i + d.length()).trim()};
+        }
+        return new String[]{name, ""};
+    }
+
     static String[] feat(String title, String artist) {
         java.util.regex.Matcher m = FEAT.matcher(title);
         if (!m.find()) return new String[]{title, artist};

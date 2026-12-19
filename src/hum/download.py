@@ -345,6 +345,11 @@ def saved(vid, chapter=None, cfg=None):
     return bool(f) and f in present(cfg)
 
 
+def to_save(vids, cfg=None):
+    """The songs among vids (in order, once each) not saved yet: what "save everything up next" would fetch."""
+    return [v for v in dict.fromkeys(vids) if v and not saved(v, cfg=cfg)]
+
+
 def offline(cfg=None):
     """{video id: path} of whole videos saved here, for mpv to play instead of the stream."""
     d = target_dir(cfg)
