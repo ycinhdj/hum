@@ -122,6 +122,7 @@ class Daemon:
         self.batch = None                                  # the queue download: {k, n, vid, cancel}
         self._lib = (None, [])                             # the saved songs, and what they were read from
         self.last_next = 0.0
+        self.restored = None                               # the song a restart came back on
         self.even = False                                  # even volume (a dynaudnorm filter) on
         self.lyr = {}                                      # vid -> ([ms], [line]): its timed lyrics, for the widget
         self.lyr_line = None                               # the line on the widget now
@@ -147,7 +148,7 @@ class Daemon:
         await self.c.command("set_property", "user-data/hum/autoplay", self.cfg["autoplay"])
         await self.c.command("set_property", mpv.META, {})
         await self.publish_offline()
-        await self.set_even(self.even_saved())
+        await self.set_even(self.even_saved(), keep=False)
         await self.restore()
         await self.c.command("set_property", "user-data/hum/ready", True)
         await self.c.observe("path", self.on_path)
@@ -319,6 +320,8 @@ class Daemon:
         if not items:
             return
         self.restoring = True
+        if 0 <= pos < len(items):
+            self.restored = items[pos].get("id")           # its start is a restart, not a new play (history)
         try:
             await self.c.command("set_property", "pause", True)
             cmds = mpv.enqueue_cmds(items, "replace")
@@ -344,9 +347,12 @@ class Daemon:
                 self.spawn(self.notify())
             except Exception:
                 pass
-        with open(paths.state("history.jsonl"), "a") as f:
-            f.write(json.dumps(dict(id=vid, t=int(time.time()), **meta), ensure_ascii=False) + "\n")
-        if self.cfg.get("widget_lyrics", True) and vid not in self.lyr:
+        if vid == self.restored:
+            self.restored = None                           # (the song the player came back on: already in history)
+        else:
+            with open(paths.state("history.jsonl"), "a") as f:
+                f.write(json.dumps(dict(id=vid, t=int(time.time()), **meta), ensure_ascii=False) + "\n")
+        if self.cfg.get("widget_lyrics", True) and self.companions and vid not in self.lyr:
             self.spawn(self.load_lyrics(vid, meta))
         if self.cfg["sponsorblock"] and vid not in self.skips:
             self.skips[vid] = await asyncio.to_thread(yt.sponsor_segments, vid)
@@ -407,7 +413,7 @@ class Daemon:
         except OSError:
             return bool(self.cfg.get("even_volume", False))
 
-    async def set_even(self, on, tell=False):
+    async def set_even(self, on, tell=False, keep=True):
         """Level loud and quiet songs to a similar volume (a labelled filter: the user's own --af stay)."""
         self.even = bool(on)
         try:
@@ -416,8 +422,9 @@ class Daemon:
             pass
         if self.even:
             await self.c.command("af", "add", self.EVEN)
-        with open(paths.state("even"), "w") as f:
-            f.write("on" if self.even else "off")
+        if keep:                                           # a choice by hand outlives the config; startup's doesn't
+            with open(paths.state("even"), "w") as f:
+                f.write("on" if self.even else "off")
         await self.c.command("set_property", "user-data/hum/even", self.even)
         if tell:
             await self.c.command("show-text", "even volume " + ("on" if self.even else "off"))
@@ -653,6 +660,8 @@ class Daemon:
     async def companion_conn(self, reader, writer):
         self.companions.add(writer)
         print("hum daemon: companion connected", flush=True)
+        if self.vid and self.vid not in self.lyr and self.cfg.get("widget_lyrics", True):
+            self.spawn(self.load_lyrics(self.vid, await self.meta(self.vid)))   # the widget's lyric line
         await self.c.command("set_property", COMPANION, True)
         self.notify_line = "companion"
         self.spawn(self.notify())                         # the system media card replaces the Termux:API one

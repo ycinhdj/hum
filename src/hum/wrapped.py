@@ -43,8 +43,9 @@ def plays(year=None, path=None):
         when = dt.datetime.fromtimestamp(r["t"])
         if year and when.year != year:
             continue
-        names = [a.get("name") for a in r.get("artists") or [] if a.get("name")] or [r.get("sub") or "?"]
-        names = [n.strip() for x in names for n in re.split(r"\s+(?:and|&)\s+", x) if n.strip()]   # a joint credit
+        names = [a.get("name") for a in r.get("artists") or [] if a.get("name")]
+        if not names:                                    # only the uploader line: "A and B" is a joint credit there
+            names = [n.strip() for n in re.split(r"\s+(?:and|&)\s+", r.get("sub") or "?") if n.strip()]
         out.append(dict(id=r["id"], title=r.get("title") or r["id"], artist=r.get("sub") or names[0], artists=names,
                         album=r.get("album"), thumb=r.get("thumb"), t=r["t"], when=when, secs=secs, mix=dur >= MIX))
     return out
