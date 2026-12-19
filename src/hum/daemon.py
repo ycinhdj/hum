@@ -131,6 +131,7 @@ class Daemon:
         self.swapping = None                               # the song being reloaded from its saved file
         self.sleep = None                                  # the sleep timer: {"at": monotonic deadline} or {"song": vid}
         self.fading = False                                # the sleep timer's fade: its volumes are not the user's
+        self.bcast_again = False
         self.bcast = None                                  # the state broadcast on its way (bursts become one)
 
     # -------------------------------------------------------------- lifecycle
@@ -288,7 +289,7 @@ class Daemon:
             if p["last"] is not None and 0 < t - p["last"] < 2:
                 p["secs"] += t - p["last"]
             p["last"] = t
-        if self.companions and self.cfg.get("widget_lyrics", True):     # the widget's line of the lyrics
+        if self.cfg.get("widget_lyrics", True) and self.lyric_apps():     # the widget's line of the lyrics
             line = self.lyric_at(t)
             if line != self.lyr_line:
                 self.lyr_line = line
@@ -382,7 +383,7 @@ class Daemon:
         if vid == self.vid:
             self.flush_listen()
             self.listen = dict(id=vid, t=start, secs=0.0, last=None)
-        if self.cfg.get("widget_lyrics", True) and self.companions and vid not in self.lyr:
+        if self.cfg.get("widget_lyrics", True) and self.lyric_apps() and vid not in self.lyr:
             self.spawn(self.load_lyrics(vid, meta))
         if self.cfg["sponsorblock"] and vid not in self.skips:
             self.skips[vid] = await asyncio.to_thread(yt.sponsor_segments, vid)
@@ -689,21 +690,23 @@ class Daemon:
         chapters…): the calls within 50 ms share one state, built once."""
         if not self.companions:
             return
+        self.bcast_again = True                            # (a build under way may have read the old values)
         if self.bcast is None or self.bcast.done():
             self.bcast = asyncio.ensure_future(self._broadcast())
         await asyncio.shield(self.bcast)
 
     async def _broadcast(self):
-        await asyncio.sleep(0.05)
-        msg = await self.state_msg()
-        msg["lyric"] = self.lyr_line or ""                 # (the newest line: building the state took a moment)
-        await self.push(msg)
+        while self.bcast_again:                            # something changed while it was built: once more
+            self.bcast_again = False
+            await asyncio.sleep(0.05)
+            msg = await self.state_msg()
+            msg["lyric"] = self.lyr_line or ""             # (the newest line: building the state took a moment)
+            await self.push(msg)
 
     async def companion_conn(self, reader, writer):
         self.companions.add(writer)
         print("hum daemon: companion connected", flush=True)
-        if self.vid and self.vid not in self.lyr and self.cfg.get("widget_lyrics", True):
-            self.spawn(self.load_lyrics(self.vid, await self.meta(self.vid)))   # the widget's lyric line
+
         await self.c.command("set_property", COMPANION, True)
         self.notify_line = "companion"
         self.spawn(self.notify())                         # the system media card replaces the Termux:API one
@@ -716,6 +719,8 @@ class Daemon:
                     continue
                 if msg.get("cmd") == "hello":              # the app says what it understands
                     self.caps[writer] = msg
+                    if msg.get("lyrics") and self.vid and self.vid not in self.lyr and self.cfg.get("widget_lyrics", True):
+                        self.spawn(self.load_lyrics(self.vid, await self.meta(self.vid)))   # the widget's lyric line
                     continue
                 await self.companion_cmd(msg)
         except Exception:
@@ -960,15 +965,23 @@ class Daemon:
         self.spawn(self.c.command("set_property", "user-data/hum/download", state or False))
         self.spawn(self.broadcast())
 
+    def lyric_apps(self):
+        """Is an app connected that shows the lyric line (it said so in its hello)?"""
+        return any(self.caps.get(w, {}).get("lyrics") for w in self.companions)
+
     async def push(self, msg, need=None):
         """A message to the companion apps: the whole state, a toast, or (to apps that said they take them,
         need="lyrics") the lyric line."""
         line = (json.dumps(msg, ensure_ascii=False) + "\n").encode()
+        plain = None                                       # the state for apps from before lyric lines (no hello):
+        if "playing" in msg and "lyric" in msg:            # they took any line with "lyric" for a lyric line
+            plain = (json.dumps({k: v for k, v in msg.items() if k != "lyric"}, ensure_ascii=False) + "\n").encode()
         for w in list(self.companions):
+            lyrics = self.caps.get(w, {}).get("lyrics")
             if need and not self.caps.get(w, {}).get(need):
                 continue
             try:
-                w.write(line)
+                w.write(line if lyrics or plain is None else plain)
                 await w.drain()
             except Exception:
                 self.companions.discard(w)

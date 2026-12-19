@@ -100,9 +100,15 @@ async def _download(kind, i):
     c.on_event(news)
     await c.observe("user-data/hum/download", progress)
     await c.command("script-message", "hum-download", kind, i, me)
-    try:
-        return await done
+    gone = asyncio.ensure_future(c.closed.wait())
+    try:                                                   # (the player quit, or it never answers: don't hang)
+        await asyncio.wait([done, gone], timeout=3600, return_when=asyncio.FIRST_COMPLETED)
+        if done.done():
+            return done.result()
+        print("\nhum: the player went away" if gone.done() else "\nhum: no word from the player", file=sys.stderr)
+        return 1
     finally:
+        gone.cancel()
         c.close()
 
 
