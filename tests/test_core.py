@@ -256,3 +256,20 @@ def test_chapter_skip():
     assert chapters.skip(chs, 1, 62, -1) == 0            # just started: the one before
     assert chapters.skip(chs, 0, 2, -1) is None          # the first, just started: the previous track
     assert chapters.skip([], -1, 5, 1) is None
+
+
+def test_wrapped(tmp_path):
+    import json as _json
+    from hum import wrapped
+    h = tmp_path / "history.jsonl"
+    t0 = 1797467129                                          # Dec 2026
+    rows = [dict(id="AAAAAAAAAAA", t=t0, title="A", sub="X", duration=200),
+            dict(id="BBBBBBBBBBB", t=t0 + 200, title="B", sub="Y", duration=180),   # skipped after 10 s
+            dict(id="AAAAAAAAAAA", t=t0 + 210, title="A", sub="X", duration=200),
+            dict(id="MMMMMMMMMMM", t=t0 + 410, title="Mix", sub="Z and W", duration=3600)]
+    h.write_text("\n".join(_json.dumps(r) for r in rows) + "\n")
+    s = wrapped.summary(2026, str(h))
+    assert s["plays"] == 3 and s["top"][0]["title"] == "A" and s["top"][0]["plays"] == 2
+    assert [m["title"] for m in s["mixes"]] == ["Mix"]          # a long video: a mix, not a top song
+    assert {"Z", "W"} <= {a["name"] for a in s["top_artists"]}   # "Z and W": two artists
+    assert wrapped.summary(2020, str(h)) is None

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import shutil
 import sys
 
 from . import __version__, chapters, config, daemon, mpv, yt
@@ -16,6 +18,7 @@ hum radio [QUERY|URL]     start a radio (from the current track if no argument)
 hum pause | toggle | next | prev | stop   (next / prev: by chapter in a mix; `next track` for the next video)
 hum seek [+|-]SECONDS     relative seek; plain number = absolute
 hum sleep [MIN|song|off]  pause in MIN minutes (fading out), or at the end of this song
+hum wrapped [YEAR|all] [--card]   your year in music (--card: a picture to share, in Pictures)
 hum vol [+|-]N            volume
 hum autoplay on|off       radio top-up when the queue runs out
 hum chapters              the chapters of this video (if it has some)
@@ -101,9 +104,35 @@ def main(argv=None):
     p.add_argument("cmd")
     p.add_argument("rest", nargs="*")
     p.add_argument("--json", action="store_true")
+    p.add_argument("--card", action="store_true")
     a = p.parse_args(argv)
     arg = " ".join(a.rest).strip()
     cmd = a.cmd
+
+    if cmd == "wrapped":                                   # hum wrapped [YEAR|all] [--card] (no player needed)
+        import subprocess
+        from . import download, wrapped
+        from rich.console import Console
+        words = arg.split()
+        year = None if "all" in words else next((int(w) for w in words if w.isdigit()), __import__("datetime").date.today().year)
+        s = wrapped.summary(year)
+        if not s:
+            raise SystemExit(f"hum: nothing played in {year} yet" if year else "hum: nothing played yet")
+        try:
+            lib = download.library(config.load())
+            saved = (sum(e["start"] is None for e in lib), sum(e["start"] is not None for e in lib))
+        except Exception:
+            saved = None
+        Console().print(wrapped.text(s, saved))
+        if a.card:
+            pics = os.path.expanduser("~/storage/shared/Pictures") if os.path.isdir(os.path.expanduser("~/storage/shared")) \
+                else os.path.expanduser("~/Pictures")
+            out = wrapped.card(s, os.path.join(pics, f"hum-wrapped-{year or 'all'}.jpg"), saved)
+            if shutil.which("termux-media-scan"):
+                subprocess.run(["termux-media-scan", out], capture_output=True, timeout=30)
+            print(f"  the card: {out}\n")
+        return
+
 
     if cmd == "quit":
         if daemon.running():
