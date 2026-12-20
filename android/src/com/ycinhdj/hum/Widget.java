@@ -458,7 +458,8 @@ public class Widget extends AppWidgetProvider {
             int left = s.has("to_save") ? s.optInt("to_save") : s.optInt("count") > 1 ? 2 : 0;   // songs up next not saved
             v.setViewVisibility(R.id.q_dl, has && (running || (showQ && left > 0)) ? View.VISIBLE : View.GONE);
             // short, so three tabs, it and the counter fit: "⤓ 12" (songs up next to save), "■ 3/12" while saving
-            v.setTextViewText(R.id.q_dl, running ? "■ " + b.optInt(0) + "/" + b.optInt(1) : s.has("to_save") ? "⤓ " + left : "⤓ ALL");
+            v.setTextViewText(R.id.q_dl, running ? "■ " + b.optInt(0) + "/" + b.optInt(1) : s.has("to_save") ? left + "" : "ALL");
+            v.setTextViewCompoundDrawablesRelative(R.id.q_dl, running ? 0 : R.drawable.w_save_all, 0, 0, 0);
             v.setTextColor(R.id.q_dl, running ? lighten(accent) : 0x99FFFFFF);
             v.setOnClickPendingIntent(R.id.q_dl, cmd(c, "queue-download"));
         }
