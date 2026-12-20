@@ -452,12 +452,13 @@ public class Widget extends AppWidgetProvider {
             if (showCh) v.setTextViewText(R.id.label, s.optInt("chapter", -1) >= 0 ? (s.optInt("chapter") + 1) + " / " + chs.length() : chs.length() + "");
             if (showSaved) v.setTextViewText(R.id.label, lib.length() + "");
             if (hasCh || hasLib) v.setViewVisibility(R.id.upnext, View.VISIBLE);
-            // SAVE ALL on Up next: save what plays from now on; while it runs, "STOP 3/12" (a tap stops it)
+            // save all on Up next: save what plays from now on; while it runs, a tap stops it
             JSONArray b = s.optJSONArray("batch");
             boolean running = b != null && b.length() == 2;
             int left = s.has("to_save") ? s.optInt("to_save") : s.optInt("count") > 1 ? 2 : 0;   // songs up next not saved
             v.setViewVisibility(R.id.q_dl, has && (running || (showQ && left > 0)) ? View.VISIBLE : View.GONE);
-            v.setTextViewText(R.id.q_dl, running ? "STOP " + b.optInt(0) + "/" + b.optInt(1) : "SAVE ALL");
+            // short, so three tabs, it and the counter fit: "⤓ 12" (songs up next to save), "■ 3/12" while saving
+            v.setTextViewText(R.id.q_dl, running ? "■ " + b.optInt(0) + "/" + b.optInt(1) : s.has("to_save") ? "⤓ " + left : "⤓ ALL");
             v.setTextColor(R.id.q_dl, running ? lighten(accent) : 0x99FFFFFF);
             v.setOnClickPendingIntent(R.id.q_dl, cmd(c, "queue-download"));
         }

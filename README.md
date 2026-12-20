@@ -47,7 +47,7 @@ YouTube music in your terminal. Made on Termux, and it runs on any Linux box wit
 - **Offline**: a song you saved plays from Music/hum instead of streaming (the one playing moves to its file as
   soon as it is saved, at the same spot): it starts at once, costs no data and
   works with no connection (the TUI's bar says `✓ offline`, the widget shows a small pin by the clock). Save a
-  whole album or playlist for the road: queue it, then **SAVE ALL** on the widget's Up next (or `D` › everything
+  whole album or playlist for the road: queue it, then **⤓ N** on the widget's Up next (N: the songs left to save) (or `D` › everything
   up next, or `hum download queue`): what plays from now on, the saved songs skipped; a tap on "STOP 3/12" stops it. Set
   `offline = false` to always stream. The TUI's **saved** tab (`7`) and the widget's **SAVED** list show it all: a
   saved song plays your saved songs from there (an offline playlist), a saved chapter plays its mix from there, and
