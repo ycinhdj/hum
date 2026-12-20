@@ -125,6 +125,7 @@ class Daemon:
         self._lib = (None, [])                             # the saved songs, and what they were read from
         self.last_next = 0.0                               # ⏭ twice quickly: past the chapters, the next video
         self.listen = None                                 # the play going on: {id, t, secs, last, dur}
+        self.closing = False
         self.counted = None                                # for auto_save: {(vid, start)} plays that count, and
         self.times = collections.Counter()                 # how many each song has (read from history once)
         self.heard_now = collections.Counter()             # (vid, start) -> seconds, for plays since then
@@ -191,6 +192,7 @@ class Daemon:
         self.cleanup()
 
     def cleanup(self):
+        self.closing = True                                # (no auto-save from the last flush: the player is gone)
         self.flush_listen()
         if self.has_api:
             subprocess.run(["termux-notification-remove", NOTE_ID], timeout=10)
@@ -289,7 +291,7 @@ class Daemon:
                 f.write(json.dumps(dict(end=p["id"], t=p["t"], secs=int(p["secs"]))) + "\n")
         except OSError:
             return
-        if self.cfg.get("auto_save") and p["secs"] >= 5:
+        if self.cfg.get("auto_save") and p["secs"] >= 5 and not self.closing:
             self.spawn(self.auto_save(p))
 
     async def auto_save(self, p):
@@ -308,8 +310,11 @@ class Daemon:
                 self.counted.add(k)
                 self.times[p["id"]] += 1
         vid = p["id"]
-        if (self.times[vid] < int(self.cfg.get("auto_save") or 0) or p.get("dur", 0) >= wrapped.MIX
-                or (vid, -1) in self.dl_busy or vid in download.have(self.cfg)):
+        if self.times[vid] < int(self.cfg.get("auto_save") or 0) or (vid, -1) in self.dl_busy \
+                or vid in download.have(self.cfg):
+            return
+        dur = p.get("dur") or (await self.meta(vid)).get("duration") or 0
+        if not dur or dur >= wrapped.MIX:                  # a long mix, or a length nobody knows: not by itself
             return
         print(f"hum daemon: auto-save: played {self.times[vid]} times: {vid}", flush=True)
         await self.download("song", src="auto", vid=vid)
@@ -949,7 +954,7 @@ class Daemon:
         if not chapter and vid == self.vid:
             m = dict(m, chapters=await self.chapters())    # a saved mix keeps its chapters (else: YouTube's info has them)
         key = (vid, chapter["i"] if chapter else -1)       # (no await from here to the add: two quick taps race)
-        if key in self.dl_busy and quiet:                  # the queue reached a song already on its way: leave it be
+        if key in self.dl_busy and (quiet or src == "auto"):   # already on its way (the queue, auto-save): leave it be
             return "busy"
         if key in self.dl_busy:                            # a second tap on its ⤓ (the ring): call it off
             d = self.dl_state
@@ -984,7 +989,7 @@ class Daemon:
         except Exception as e:
             print(f"hum daemon: download failed: {e}", flush=True)
             why = str(e) if "ffmpeg" in str(e) else name
-            if not quiet or "ffmpeg" in str(e):
+            if (not quiet or "ffmpeg" in str(e)) and src != "auto":   # (auto-save: nobody asked, the log says it)
                 await self.tell(f"download failed: {why}", src, error=True)
             if "ffmpeg" in str(e) and self.batch:
                 self.batch["cancel"] = True                # no point trying the rest
