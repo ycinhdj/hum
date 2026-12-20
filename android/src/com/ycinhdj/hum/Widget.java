@@ -442,9 +442,10 @@ public class Widget extends AppWidgetProvider {
             boolean showQ = !showSaved && !showCh;
             v.setViewVisibility(R.id.tab_chapters, hasCh ? View.VISIBLE : View.GONE);
             v.setViewVisibility(R.id.tab_saved, hasLib ? View.VISIBLE : View.GONE);
-            v.setTextColor(R.id.tab_queue, showQ ? 0xCCFFFFFF : 0x80FFFFFF);
-            v.setTextColor(R.id.tab_chapters, showCh ? 0xCCFFFFFF : 0x80FFFFFF);
-            v.setTextColor(R.id.tab_saved, showSaved ? 0xCCFFFFFF : 0x80FFFFFF);
+            int on = lighten(accent), off = 0x59FFFFFF;    // the open tab in the cover's colour: clear on any wallpaper
+            v.setTextColor(R.id.tab_queue, showQ ? on : off);
+            v.setTextColor(R.id.tab_chapters, showCh ? on : off);
+            v.setTextColor(R.id.tab_saved, showSaved ? on : off);
             v.setOnClickPendingIntent(R.id.tab_queue, cmd(c, "list-queue"));
             v.setOnClickPendingIntent(R.id.tab_chapters, cmd(c, "list-chapters"));
             v.setOnClickPendingIntent(R.id.tab_saved, cmd(c, "list-saved"));
