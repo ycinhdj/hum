@@ -397,16 +397,18 @@ public class HumService extends Service {
             // at most 60 segments (thinner ones can't be tapped): a longer mix shows the 60 around the chapter playing
             int n = Math.min(chs.length(), 60);
             int from = Math.max(0, Math.min(cur - n / 2, chs.length() - n));
-            double span = chs.length() > n ? chs.optJSONObject(from + n - 1).optDouble("end", 0) - chs.optJSONObject(from).optDouble("start", 0) : dur;
-            if (span <= 0) span = dur;
+            double[] len = new double[n];
+            for (int k = 0; k < n; k++) {
+                JSONObject c = chs.optJSONObject(from + k);
+                len[k] = c.optDouble("end", 0) - c.optDouble("start", 0);
+            }
+            float[] px = widths(len, barPx, 3 * dm.density);
             for (int k = from; k < from + n; k++) {
-                JSONObject c = chs.optJSONObject(k);
                 boolean last = k == from + n - 1;
                 RemoteViews seg = new RemoteViews(getPackageName(), last ? R.layout.n_seg_last : R.layout.n_seg);
                 if (chapterLevel >= 2) break;
                 if (!last && chapterLevel == 0 && Build.VERSION.SDK_INT >= 31) {
-                    double w = (c.optDouble("end", 0) - c.optDouble("start", 0)) / span * barPx;
-                    seg.setViewLayoutWidth(R.id.seg, (float) Math.max(3 * dm.density, w), android.util.TypedValue.COMPLEX_UNIT_PX);
+                    seg.setViewLayoutWidth(R.id.seg, px[k - from], android.util.TypedValue.COMPLEX_UNIT_PX);
                 }
                 int col = k < cur ? (accent & 0xFFFFFF) | 0x80000000 : k == cur ? accent : 0x50888888;
                 seg.setInt(R.id.seg_bar, "setColorFilter", col);
@@ -458,6 +460,28 @@ public class HumService extends Service {
                 .build();
         nm.notify(CHAPTERS_NOTE, n);
         main.postDelayed(chapterCheck, 3000);
+    }
+
+    /** Segment widths that add up to `total`: each chapter by its length, but none thinner than `min` (a tap
+     *  target); the room the thin ones take comes off the long ones, so the bar never runs past the edge. */
+    static float[] widths(double[] len, float total, float min) {
+        int n = len.length;
+        min = Math.min(min, total / Math.max(1, n));
+        boolean[] thin = new boolean[n];
+        float[] out = new float[n];
+        for (boolean again = true; again; ) {
+            again = false;
+            double rest = 0;
+            int nThin = 0;
+            for (int k = 0; k < n; k++) if (thin[k]) nThin++; else rest += Math.max(0, len[k]);
+            float room = total - nThin * min;
+            for (int k = 0; k < n; k++) {
+                if (thin[k]) { out[k] = min; continue; }
+                out[k] = rest > 0 ? (float) (Math.max(0, len[k]) / rest * room) : room / (n - nThin);
+                if (out[k] < min) { thin[k] = true; again = true; }
+            }
+        }
+        return out;
     }
 
     /** Android drops a custom notification it can't draw, silently: check it is there, else try a simpler one. */

@@ -40,7 +40,10 @@ YouTube music in your terminal. Made on Termux, and it runs on any Linux box wit
   the end of this song → off. It shows as a moon and the minutes left ("☾ 29m" in the TUI); a timed stop fades out over 15 s, pauses, and puts the volume back.
 - **hum wrapped**: your year in music from what hum played: hours, top songs, artists and mixes, your busiest
   day and hour (`hum wrapped`; `--card` draws a picture to share, in Pictures). Only the time a song really
-  played counts: paused time is left out.
+  played counts: paused time is left out. `hum wrapped month` (or `2026-11`) does one month, and says how it
+  compares with the month before.
+- **Auto-save**: a song you've played 3 times (30 s or more each) is saved for offline by itself (long mixes
+  aren't). `auto_save = 0` turns it off, another number changes the count.
 - **Offline**: a song you saved plays from Music/hum instead of streaming (the one playing moves to its file as
   soon as it is saved, at the same spot): it starts at once, costs no data and
   works with no connection (the TUI's bar says `✓ offline`, the widget shows a small pin by the clock). Save a
@@ -97,6 +100,7 @@ hum download chapter [N]     # just this chapter (or chapter N)
 hum download queue           # every song up next (again: stop)
 hum sleep 30                 # pause in 30 minutes, fading out (song: at the end of this one; off)
 hum wrapped --card           # your year in music, and a picture of it
+hum wrapped month            # this month (2026-11: that one), against the month before
 hum quit                     # stop the music and the background player
 ```
 
@@ -182,6 +186,7 @@ offline = true         # play saved songs from the download folder instead of st
 chapter_skip = true    # ⏭ / ⏮ go chapter by chapter in a video that has chapters
 even_volume = false    # level loud and quiet songs (V in the TUI switches it, and that choice is kept)
 widget_lyrics = true   # the line being sung, on the widget
+auto_save = 3          # save a song for offline once you've played it this many times (0: never)
 ```
 
 ## How it works

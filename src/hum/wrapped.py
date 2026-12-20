@@ -1,4 +1,4 @@
-"""hum wrapped: the year in what you played, from history.jsonl (every track that started, with its metadata).
+"""hum wrapped: the year (or a month) in what you played, from history.jsonl (every track that started, with its metadata).
 
 Listening time: the seconds that really played ({"end": vid, "t": start, "secs": n} lines the player writes when a
 play ends; paused time is left out). Older history has none: there a play lasts until the next one starts, at most
@@ -15,8 +15,9 @@ MIN_PLAY = 30
 MIX = 20 * 60                                    # a video this long is a mix (its own top list)
 
 
-def plays(year=None, path=None):
-    """[{id, title, artist, artists, album, thumb, t, secs, mix}], the plays of that year (None: all)."""
+def plays(year=None, path=None, month=None):
+    """[{id, title, artist, artists, album, thumb, t, secs, mix}], the plays of that year, or that month of it
+    (None: all)."""
     rows = []
     try:
         with open(path or paths.state("history.jsonl")) as fh:
@@ -48,7 +49,7 @@ def plays(year=None, path=None):
         if secs < MIN_PLAY:
             continue
         when = dt.datetime.fromtimestamp(r["t"])
-        if year and when.year != year:
+        if year and when.year != year or month and when.month != month:
             continue
         names = [a.get("name") for a in r.get("artists") or [] if a.get("name")]
         if not names:                                    # only the uploader line: "A and B" is a joint credit there
@@ -58,9 +59,15 @@ def plays(year=None, path=None):
     return out
 
 
-def summary(year=None, path=None):
-    """The numbers: totals, top songs, artists and mixes, the busiest day, the favourite hour."""
-    ps = plays(year, path)
+def label(year=None, month=None):
+    """What the summary covers, in words: "2026", "December 2026", "so far"."""
+    return dt.date(year, month, 1).strftime("%B %Y") if year and month else str(year) if year else "so far"
+
+
+def summary(year=None, path=None, month=None):
+    """The numbers: totals, top songs, artists and mixes, the busiest day, the favourite hour; for a month, how
+    it compares with the month before."""
+    ps = plays(year, path, month)
     if not ps:
         return None
     songs = collections.Counter()
@@ -86,8 +93,12 @@ def summary(year=None, path=None):
     day, day_secs = days.most_common(1)[0]
     hour = hours.most_common(1)[0][0]
     first = ps[0]
+    before = None
+    if year and month:                                     # the month before: more or less music than this one
+        py, pm = (year - 1, 12) if month == 1 else (year, month - 1)
+        before = sum(p["secs"] for p in plays(py, path, pm))
     return dict(
-        year=year, since=ps[0]["when"].date(), until=ps[-1]["when"].date(),
+        year=year, month=month, label=label(year, month), before=before, since=ps[0]["when"].date(), until=ps[-1]["when"].date(),
         secs=sum(p["secs"] for p in ps), plays=len(ps), songs=len(set(p["id"] for p in ps)),
         artists_n=len(artists),
         top=[dict(info[k], plays=songs[k], secs=song_secs[k]) for k in top],
@@ -104,17 +115,26 @@ def hours(secs):
     return f"{h} h {m:02d} min" if h else f"{m} min"
 
 
+def versus(s):
+    """This month against the one before: "40% more than November"."""
+    prev = dt.date(s["year"] - (s["month"] == 1), 12 if s["month"] == 1 else s["month"] - 1, 1).strftime("%B")
+    r = s["secs"] / s["before"] - 1
+    return f"about as much as {prev}" if abs(r) < 0.05 else f"{abs(r):.0%} {'more' if r > 0 else 'less'} than {prev}"
+
+
 def text(s, saved=None):
     """The summary as rich Text, for the terminal."""
     from rich.text import Text
     acc, dim = "bold magenta", "grey58"
     t = Text()
-    span = f"{s['year']}" if s["year"] else "so far"
-    t.append(f"\n  hum wrapped · {span}\n", "bold")
+    t.append(f"\n  hum wrapped · {s['label']}\n", "bold")
     t.append(f"  {s['since']:%b %d} – {s['until']:%b %d}\n\n", dim)
     t.append("  ", ""); t.append(hours(s["secs"]), acc); t.append(" of music · ", "")
     t.append(str(s["plays"]), acc); t.append(" plays · ", ""); t.append(str(s["songs"]), acc)
-    t.append(" songs · ", ""); t.append(str(s["artists_n"]), acc); t.append(" artists\n\n", "")
+    t.append(" songs · ", ""); t.append(str(s["artists_n"]), acc); t.append(" artists\n", "")
+    if s.get("before"):
+        t.append(f"  {versus(s)}\n", dim)
+    t.append("\n")
     if s["top"]:
         t.append("  top songs\n", "bold")
         for k, p in enumerate(s["top"], 1):
@@ -180,9 +200,12 @@ def card(s, out, saved=None):
             txt = txt[:-1]
         return txt.rstrip() + "…"
     d.text((80, 80), "hum wrapped", font=font(40, True), fill=lit)
-    d.text((80, 132), f"{s['year'] or 'so far'}", font=font(120, True), fill=(255, 255, 255))
-    d.text((80, 280), f"{hours(s['secs'])} of music · {s['plays']} plays · {s['artists_n']} artists",
-           font=font(34), fill=(220, 220, 230))
+    big = font(120 if not s.get("month") else 92, True)
+    d.text((80, 132 if not s.get("month") else 150), fit(s["label"], big, W - 160), font=big, fill=(255, 255, 255))
+    line = f"{hours(s['secs'])} of music · {s['plays']} plays · {s['artists_n']} artists"
+    if s.get("before"):
+        line = f"{hours(s['secs'])} of music · {s['plays']} plays · {versus(s)}"
+    d.text((80, 280), fit(line, font(34), W - 160), font=font(34), fill=(220, 220, 230))
     y = 380
     d.text((80, y), "top songs", font=font(30, True), fill=lit)
     y += 56

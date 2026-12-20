@@ -365,3 +365,20 @@ def test_chapter_loop_refit_when_the_length_comes():
     assert chapters.refit(later, 1, a, b) == [["set_property", "ab-loop-b", chapters.span(later, 1)[1]]]
     assert chapters.refit(later, 0, a, b) == []               # a loop over another chapter: left alone
     assert chapters.refit(later, 1, a, chapters.span(later, 1)[1]) == []   # right already
+
+
+def test_wrapped_month_and_the_month_before(tmp_path):
+    import datetime as dt, json
+    from hum import wrapped
+    h = tmp_path / "history.jsonl"
+    def at(y, m, d): return int(dt.datetime(y, m, d, 12).timestamp())
+    rows = [dict(id="a", t=at(2026, 11, 3), title="A", sub="X", duration=200), dict(end="a", t=at(2026, 11, 3), secs=100),
+            dict(id="b", t=at(2026, 12, 2), title="B", sub="Y", duration=200), dict(end="b", t=at(2026, 12, 2), secs=150),
+            dict(id="a", t=at(2026, 12, 5), title="A", sub="X", duration=200), dict(end="a", t=at(2026, 12, 5), secs=50)]
+    h.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    s = wrapped.summary(2026, str(h), 12)
+    assert s["label"] == "December 2026" and s["plays"] == 2 and s["secs"] == 200 and s["before"] == 100
+    assert wrapped.versus(s) == "100% more than November"
+    assert wrapped.summary(2026, str(h), 11)["before"] == 0          # nothing in October: no comparison line
+    assert "December 2026" in str(wrapped.text(s))
+    assert wrapped.summary(2026, str(h))["label"] == "2026" and wrapped.summary(2026, str(h))["plays"] == 3

@@ -6,6 +6,7 @@ import asyncio
 import datetime
 import json
 import os
+import re
 import shutil
 import sys
 
@@ -22,7 +23,7 @@ hum pause | toggle | next | prev | stop   (next / prev: by chapter in a mix; `ne
 hum seek [+|-]SECONDS     relative seek; plain number = absolute
 hum sleep [MIN|song|off]  pause in MIN minutes (fading out), or at the end of this song
 hum even [on|off]         even volume: loud and quiet songs levelled to a similar loudness
-hum wrapped [YEAR|all] [--card]   your year in music (--card: a picture to share, in Pictures)
+hum wrapped [YEAR|YYYY-MM|month|all] [--card]   your year (or month) in music (--card: a picture to share)
 hum vol [+|-]N            volume
 hum autoplay on|off       radio top-up when the queue runs out
 hum chapters              the chapters of this video (if it has some)
@@ -161,10 +162,24 @@ def _main(argv=None):
         from . import download, wrapped
         from rich.console import Console
         words = arg.split()
-        year = None if "all" in words else next((int(w) for w in words if w.isdigit()), datetime.date.today().year)
-        s = wrapped.summary(year)
+        today = datetime.date.today()
+        year, month = today.year, None
+        for w in words:
+            m = re.fullmatch(r"(\d{4})-(\d{1,2})", w)
+            if w == "all":
+                year = None
+            elif w == "month":
+                month = today.month
+            elif m and 1 <= int(m[2]) <= 12:
+                year, month = int(m[1]), int(m[2])
+            elif w.isdigit():
+                year = int(w)
+            else:
+                raise SystemExit("usage: hum wrapped [YEAR|YYYY-MM|month|all] [--card]")
+        month = month if year else None
+        s = wrapped.summary(year, month=month)
         if not s:
-            raise SystemExit(f"hum: nothing played in {year} yet" if year else "hum: nothing played yet")
+            raise SystemExit(f"hum: nothing played in {wrapped.label(year, month)} yet" if year else "hum: nothing played yet")
         try:
             lib = download.library(config.load())
             saved = (sum(e["start"] is None for e in lib), sum(e["start"] is not None for e in lib))
@@ -174,7 +189,7 @@ def _main(argv=None):
         if a.card:
             pics = os.path.expanduser("~/storage/shared/Pictures") if os.path.isdir(os.path.expanduser("~/storage/shared")) \
                 else os.path.expanduser("~/Pictures")
-            out = wrapped.card(s, os.path.join(pics, f"hum-wrapped-{year or 'all'}.jpg"), saved)
+            out = wrapped.card(s, os.path.join(pics, f"hum-wrapped-{year or 'all'}{f'-{month:02d}' if month and year else ''}.jpg"), saved)
             if shutil.which("termux-media-scan"):
                 subprocess.run(["termux-media-scan", out], capture_output=True, timeout=30)
             print(f"  the card: {out}\n")

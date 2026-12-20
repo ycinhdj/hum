@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import bisect
+import collections
 import fcntl
 import json
 import os
@@ -123,7 +124,10 @@ class Daemon:
         self.batch = None                                  # the queue download: {k, n, vid, cancel}
         self._lib = (None, [])                             # the saved songs, and what they were read from
         self.last_next = 0.0                               # ⏭ twice quickly: past the chapters, the next video
-        self.listen = None                                 # the play going on: {id, t, secs, last}
+        self.listen = None                                 # the play going on: {id, t, secs, last, dur}
+        self.counted = None                                # for auto_save: {(vid, start)} plays that count, and
+        self.times = collections.Counter()                 # how many each song has (read from history once)
+        self.heard_now = collections.Counter()             # (vid, start) -> seconds, for plays since then
         self.rewound = None                                # (pos, where it restarted, the spot saved before)
         self.restored = None                               # the song a restart came back on
         self.even = False                                  # even volume (a dynaudnorm filter) on
@@ -284,7 +288,31 @@ class Daemon:
             with open(paths.state("history.jsonl"), "a") as f:
                 f.write(json.dumps(dict(end=p["id"], t=p["t"], secs=int(p["secs"]))) + "\n")
         except OSError:
-            pass
+            return
+        if self.cfg.get("auto_save") and p["secs"] >= 5:
+            self.spawn(self.auto_save(p))
+
+    async def auto_save(self, p):
+        """A song played auto_save times (30 s or more, as hum wrapped counts a play) is saved for offline.
+        Not a long mix (a big download nobody asked for), not when it is saved or on its way already."""
+        from . import wrapped
+        if self.counted is None:                           # once: every play so far (this one included)
+            ps = await asyncio.to_thread(wrapped.plays)
+            if self.counted is None:
+                self.counted = {(q["id"], q["t"]) for q in ps}
+                self.times.update(q["id"] for q in ps)
+        else:
+            k = (p["id"], p["t"])
+            self.heard_now[k] += int(p["secs"])            # (a play paused across a restart: its parts add up)
+            if k not in self.counted and self.heard_now[k] >= wrapped.MIN_PLAY:
+                self.counted.add(k)
+                self.times[p["id"]] += 1
+        vid = p["id"]
+        if (self.times[vid] < int(self.cfg.get("auto_save") or 0) or p.get("dur", 0) >= wrapped.MIX
+                or (vid, -1) in self.dl_busy or vid in download.have(self.cfg)):
+            return
+        print(f"hum daemon: auto-save: played {self.times[vid]} times: {vid}", flush=True)
+        await self.download("song", src="auto", vid=vid)
 
     def on_time(self, _, t):
         if t is None or not self.vid:
@@ -411,7 +439,7 @@ class Daemon:
                 f.write(json.dumps(dict(id=vid, t=start, **meta), ensure_ascii=False) + "\n")
         if vid == self.vid:
             self.flush_listen()
-            self.listen = dict(id=vid, t=start, secs=0.0, last=None)
+            self.listen = dict(id=vid, t=start, secs=0.0, last=None, dur=meta.get("duration") or 0)
         if self.cfg.get("widget_lyrics", True) and self.lyric_apps() and vid not in self.lyr:
             self.spawn(self.load_lyrics(vid, meta))
         if self.cfg["sponsorblock"] and vid not in self.skips:

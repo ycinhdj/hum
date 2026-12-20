@@ -16,6 +16,7 @@ DEFAULTS = dict(
     mpv_args=[],          # extra mpv options, e.g. ["--af=loudnorm"]
     download_dir="",      # where downloads go; empty: Music/hum on the phone (Termux), else ~/Music/hum
     even_volume=False,    # level loud and quiet songs to a similar volume (`V` in the TUI, hum even on|off)
+    auto_save=3,          # a song you played this many times (30 s or more each) is saved for offline; 0: never
     widget_lyrics=True,   # the line of the lyrics being sung, on the widget (when the song has timed lyrics)
     chapter_skip=True,    # in a video with chapters, ⏭ / ⏮ go chapter by chapter (⏭ twice quickly: the next video)
     offline=True,         # play a song from the download folder, when it is saved there, instead of streaming it
