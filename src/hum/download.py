@@ -58,14 +58,15 @@ class Cancelled(Exception):
     """The download was called off (a second tap on its ⤓)."""
 
 
-def source(vid, progress=None, cancel=None):
-    """(path, info): the video's whole audio in the cache, its best stream, downloaded once. progress(0..100)."""
+def source(vid, progress=None, cancel=None, fmt="best"):
+    """(path, info): the video's whole audio in the cache, downloaded once. progress(0..100).
+    fmt "m4a": YouTube's AAC stream when it has one (no re-encoding to make an .m4a), else the best."""
     info_f = paths.cache("downloads", f"{vid}.json")
     try:
         with open(info_f) as fh:
             info = json.load(fh)
         f = paths.cache("downloads", info["file"])
-        if os.path.exists(f):
+        if os.path.exists(f) and (fmt != "m4a" or f.endswith(".m4a") or info.get("no_m4a")):
             os.utime(f)
             return f, info
     except (OSError, ValueError, KeyError):
@@ -81,7 +82,7 @@ def source(vid, progress=None, cancel=None):
                 progress(min(99.0, 100.0 * d.get("downloaded_bytes", 0) / total))
 
     opts = dict(quiet=True, no_warnings=True, noprogress=True, js_runtimes={"node": {}},
-                format="bestaudio/best", outtmpl=paths.cache("downloads", f"{vid}.%(ext)s"),
+                format="bestaudio[ext=m4a]/bestaudio/best" if fmt == "m4a" else "bestaudio/best", outtmpl=paths.cache("downloads", f"{vid}.%(ext)s"),
                 http_chunk_size=10 << 20, retries=5, progress_hooks=[hook])
     with yt_dlp.YoutubeDL(opts) as y:
         try:
@@ -97,6 +98,7 @@ def source(vid, progress=None, cancel=None):
     keep = {k: info.get(k) for k in ("title", "channel", "uploader", "artist", "creator", "track", "album",
                                      "release_year", "upload_date", "acodec", "abr", "duration")}
     keep["file"] = os.path.basename(path)          # the one this info describes
+    keep["no_m4a"] = fmt == "m4a" and not path.endswith(".m4a")   # (asked, and YouTube has none: don't ask again)
     keep["chapters"] = [dict(start=c.get("start_time") or 0, end=c.get("end_time") or 0, title=c.get("title") or "")
                         for c in info.get("chapters") or []]
     paths.write_json(info_f, keep)
@@ -194,7 +196,8 @@ def save(vid, meta, chapter=None, cfg=None, progress=None, cancel=None):
     if cancel is not None and cancel.is_set():   # called off while it waited its turn
         raise Cancelled()
     say("fetching", 0)
-    src, info = source(vid, lambda p: say("fetching", p), cancel)
+    fmt = (cfg or {}).get("audio_format", "m4a")
+    src, info = source(vid, lambda p: say("fetching", p), cancel, fmt)
     if cancel is not None and cancel.is_set():
         raise Cancelled()
     say("saving", 100)
@@ -202,6 +205,9 @@ def save(vid, meta, chapter=None, cfg=None, progress=None, cancel=None):
     video = meta.get("title") or info.get("title") or vid
     name = chapter["title"] if chapter else video
     ext = EXT.get((info.get("acodec") or "").split(".")[0], os.path.splitext(src)[1] if not src.endswith(".webm") else ".opus")
+    encode = fmt == "m4a" and ext != ".m4a"        # (rare: no AAC stream on YouTube) made into AAC here
+    if encode:
+        ext = ".m4a"
     os.makedirs(dest_dir, exist_ok=True)
     base, n = file_name(channel, name), 1
     taken = {f for kk, f in idx.items() if kk != k}   # its own old entry (a deleted file) is no clash
@@ -242,10 +248,8 @@ def save(vid, meta, chapter=None, cfg=None, progress=None, cancel=None):
         cmd = ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", src]
         if chapter:                                # cut after reading (accurate to the packet; the file is local)
             cmd += ["-ss", f"{chapter['start']:.3f}", "-to", f"{chapter['end']:.3f}"]
-        cmd += ["-map", "0:a", "-map_metadata", "-1", "-c", "copy", out]
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
-        if r.returncode != 0:
-            raise RuntimeError((r.stderr or "ffmpeg failed").strip().splitlines()[-1])
+        chs = [] if chapter else meta.get("chapters") or info.get("chapters") or []
+        ffmpeg_out(cmd, out, tmp, chs, encode)
         tag(out, tags, square_cover(vid, meta.get("thumb")), lyrics)
         shutil.move(out, dest)
     idx = dict(load_index(cfg))                    # (re-read: another download may have finished meanwhile)
@@ -254,6 +258,78 @@ def save(vid, meta, chapter=None, cfg=None, progress=None, cancel=None):
     if shutil.which("termux-media-scan"):          # so music apps see it right away
         subprocess.run(["termux-media-scan", dest], capture_output=True, timeout=30)
     return dest
+
+
+def ffmpeg_out(cmd, out, tmp, chs=(), encode=False):
+    """Finish an ffmpeg command (its inputs given) into out: the audio copied, or made AAC (encode), and in an
+    .m4a the chapters as its own chapter list (an Ogg file has them as CHAPTERnnn tags instead, from tag())."""
+    if out.endswith(".m4a") and chs:
+        meta = os.path.join(tmp, "chapters.txt")
+        esc = lambda t: re.sub(r"([=;#\\\n])", r"\\\1", t)
+        with open(meta, "w") as fh:
+            fh.write(";FFMETADATA1\n")
+            for c in chs:
+                fh.write(f"[CHAPTER]\nTIMEBASE=1/1000\nSTART={int(c['start'] * 1000)}\nEND={int(c['end'] * 1000)}\n"
+                         f"title={esc(c.get('title') or '')}\n")
+        cmd = cmd + ["-i", meta, "-map_chapters", str(cmd.count("-i"))]
+    cmd = cmd + ["-map", "0:a", "-map_metadata:g", "-1", "-map_metadata:s", "-1"] \
+        + (["-c:a", "aac", "-b:a", "256k"] if encode else ["-c", "copy"])   # (not -map_metadata -1: chapter titles go too)
+    if out.endswith(".m4a"):
+        cmd += ["-movflags", "+faststart"]
+    r = subprocess.run(cmd + [out], capture_output=True, text=True, timeout=3600)
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or "ffmpeg failed").strip().splitlines()[-1])
+
+
+def convert(cfg=None, say=print):
+    """Make every saved Opus/Ogg file an .m4a (AAC 256k: from Opus, as close as AAC gets), with its tags, cover,
+    lyrics and chapters, under the same name; the index follows. Returns (converted, failed)."""
+    import mutagen
+    from mutagen.flac import Picture
+    d = target_dir(cfg)
+    idx = dict(load_index(cfg))
+    done = failed = 0
+    todo = sorted(f for f in os.listdir(d) if f.endswith((".opus", ".ogg")))
+    for k, name in enumerate(todo, 1):
+        src = os.path.join(d, name)
+        dest = os.path.join(d, os.path.splitext(name)[0] + ".m4a")
+        if os.path.exists(dest):
+            say(f"  {k}/{len(todo)} skipped (an .m4a by that name is there): {name}")
+            continue
+        try:
+            f = mutagen.File(src)
+            t = {kk.lower(): v[0] for kk, v in (f.tags or {}).items() if v} if f else {}
+            cover = None
+            for pic in (f.tags or {}).get("metadata_block_picture", []) if f else []:
+                cover = Picture(base64.b64decode(pic)).data
+                break
+            chs, j = [], 1
+            while f"chapter{j:03d}" in t:
+                h, m, s = t[f"chapter{j:03d}"].split(":")
+                chs.append(dict(start=int(h) * 3600 + int(m) * 60 + float(s), title=t.get(f"chapter{j:03d}name", "")))
+                j += 1
+            length = f.info.length if f else 0
+            for a, b in zip(chs, chs[1:] + [dict(start=length)]):
+                a["end"] = b["start"]
+            with tempfile.TemporaryDirectory(dir=paths.cache("downloads", "")) as tmp:
+                out = os.path.join(tmp, "out.m4a")
+                ffmpeg_out(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", src], out, tmp, chs, encode=True)
+                tag(out, {kk: v for kk in ("title", "artist", "album", "albumartist", "date", "comment", "tracknumber")
+                          if (v := t.get(kk))}, cover, t.get("lyrics"))
+                shutil.move(out, dest)
+            for kk, v in list(idx.items()):
+                if v == name:
+                    idx[kk] = os.path.basename(dest)
+            save_index(idx)
+            os.remove(src)
+            if shutil.which("termux-media-scan"):
+                subprocess.run(["termux-media-scan", src, dest], capture_output=True, timeout=30)
+            done += 1
+            say(f"  {k}/{len(todo)} {os.path.basename(dest)}")
+        except Exception as e:
+            failed += 1
+            say(f"  {k}/{len(todo)} failed: {name}: {e}")
+    return done, failed
 
 
 def key(vid, chapter=None):

@@ -23,8 +23,10 @@ YouTube music in your terminal. Made on Termux, and it runs on any Linux box wit
 - **Chapters**, for videos that have them (long mixes, albums uploaded as one video): marked on the seek bar, named
   under it, and listed in their own tab (`6` or `c`). Jump to any chapter, or **loop one**: ⟲ cycles chapter → track
   → off. Uploader numbering ("03 - …", "[12:34] …") is stripped from the names. The phone gets them too (see below).
-- **Download** the song, just one chapter, or everything up next, with ⤓ (or `D`): audio only, YouTube's best stream (usually Opus,
-  ~150 kbps) as it is, never re-encoded, named "Channel - Song" or "Channel - Chapter" (" (2)" when another one has that name), in the
+- **Download** the song, just one chapter, or everything up next, with ⤓ (or `D`): audio only, as an **.m4a**: YouTube's own
+  AAC stream (128 kbps) as it is, never re-encoded, so it plays everywhere: Galaxy and other watches, cars, iPhones
+  (`audio_format = "best"` keeps YouTube's best stream instead, usually Opus at ~150 kbps; `hum convert` turns Opus
+  songs saved before into .m4a, tags, covers, lyrics and chapters kept). Named "Channel - Song" or "Channel - Chapter" (" (2)" when another one has that name), in the
   phone's **Music/hum** folder (music apps see it right away). Inside: the cover, the track info (a mix's "Song - Artist" chapter is
   tagged as that song by that artist, track 7/18 of the mix) and the lyrics, synced when there are some. While it
   downloads, a ring fills around its ⤓ on the widget (with the percentage under it), and its ⤓ shows the
@@ -187,6 +189,7 @@ chapter_skip = true    # ⏭ / ⏮ go chapter by chapter in a video that has cha
 even_volume = false    # level loud and quiet songs (V in the TUI switches it, and that choice is kept)
 widget_lyrics = true   # the line being sung, on the widget
 auto_save = 3          # save a song for offline once you've played it this many times (0: never)
+audio_format = "m4a"   # saved songs: m4a (AAC, plays on watches and cars) or best (usually Opus)
 ```
 
 ## How it works

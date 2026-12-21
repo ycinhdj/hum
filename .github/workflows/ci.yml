@@ -88,9 +88,11 @@ jobs:
         run: |
           chmod -R a+rX dist install.sh
           # the emulated arm container now and then freezes as it starts, before any of this runs (no line
-          # from it at all): give each try 20 minutes from out here (a run takes ~6), and start a fresh one
-          for try in 1 2 3; do
+          # from it at all): a try that hasn't said "the container runs" within 3 minutes is stopped and a
+          # fresh one started; one that started has 20 minutes (a run takes ~6)
+          for try in 1 2 3 4 5 6; do
           rc=0
+          log=$(mktemp)
           timeout -k 15 20m docker run --rm --sig-proxy=false --name "hum-$try" --privileged --security-opt seccomp=unconfined \
             -v "$PWD:/src:ro" termux/termux-docker:${{ matrix.arch }} \
             bash -c 'set -e
@@ -112,7 +114,20 @@ jobs:
               hum --help >/dev/null
               ~/.local/share/hum/venv/bin/python -c "import hum.tui, hum.stage, hum.daemon; print(hum.daemon.ytdlp_path())"
               mpv --version | head -n1
-              node --version' || rc=$?
+              node --version' > >(tee "$log") 2>&1 &
+          pid=$!
+          for s in $(seq 180); do
+            grep -q "== the container runs" "$log" && break
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 1
+          done
+          if ! grep -q "== the container runs" "$log" && kill -0 "$pid" 2>/dev/null; then
+            docker rm -f "hum-$try" >/dev/null 2>&1 || true
+            wait "$pid" || true
+            echo "try $try: the container froze as it started, starting a fresh one"
+            continue
+          fi
+          wait "$pid" || rc=$?
           [ "$rc" = 124 ] || [ "$rc" = 137 ] || exit "$rc"   # passed, or failed for a real reason
           docker rm -f "hum-$try" >/dev/null 2>&1 || true
           echo "try $try: the container hung for 20 minutes, starting a fresh one"

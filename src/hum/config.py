@@ -16,6 +16,7 @@ DEFAULTS = dict(
     mpv_args=[],          # extra mpv options, e.g. ["--af=loudnorm"]
     download_dir="",      # where downloads go; empty: Music/hum on the phone (Termux), else ~/Music/hum
     even_volume=False,    # level loud and quiet songs to a similar volume (`V` in the TUI, hum even on|off)
+    audio_format="m4a",   # saved songs: "m4a" (AAC: plays on watches, cars, iPhones) or "best" (usually Opus)
     auto_save=3,          # a song you played this many times (30 s or more each) is saved for offline; 0: never
     widget_lyrics=True,   # the line of the lyrics being sung, on the widget (when the song has timed lyrics)
     chapter_skip=True,    # in a video with chapters, ⏭ / ⏮ go chapter by chapter (⏭ twice quickly: the next video)

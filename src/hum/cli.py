@@ -24,6 +24,7 @@ hum seek [+|-]SECONDS     relative seek; plain number = absolute
 hum sleep [MIN|song|off]  pause in MIN minutes (fading out), or at the end of this song
 hum even [on|off]         even volume: loud and quiet songs levelled to a similar loudness
 hum wrapped [YEAR|YYYY-MM|month|all] [--card]   your year (or month) in music (--card: a picture to share)
+hum convert                  make saved Opus songs .m4a (for watches, cars, iPhones), tags and covers kept
 hum vol [+|-]N            volume
 hum autoplay on|off       radio top-up when the queue runs out
 hum chapters              the chapters of this video (if it has some)
@@ -156,6 +157,15 @@ def _main(argv=None):
             float(arg)
         except ValueError:
             raise SystemExit(f"usage: hum {cmd} {'[+|-]SECONDS' if cmd == 'seek' else '[+|-]N'}")
+
+    if cmd == "convert":                                   # saved .opus -> .m4a (no player needed)
+        from . import download
+        if not shutil.which("ffmpeg"):
+            raise SystemExit("hum: converting needs ffmpeg (pkg install ffmpeg)")
+        print(f"converting the saved Opus songs in {download.target_dir(config.load())} to .m4a…")
+        done, failed = download.convert(config.load())
+        print(f"converted {done}" + (f", {failed} failed" if failed else "") if done or failed else "nothing to convert")
+        raise SystemExit(1 if failed else 0)
 
     if cmd == "wrapped":                                   # hum wrapped [YEAR|all] [--card] (no player needed)
         import subprocess

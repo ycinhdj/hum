@@ -183,13 +183,13 @@ def test_download_index_names_and_no_refetch(tmp_path, monkeypatch):
     subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "sine=d=4", "-c:a", "libopus", str(src)], check=True)
     calls = []
 
-    def source(vid, progress=None, cancel=None):
+    def source(vid, progress=None, cancel=None, fmt="best"):
         calls.append(vid)
         return str(src), {"acodec": "opus", "duration": 4}
     monkeypatch.setattr(d, "source", source)
     monkeypatch.setattr(d, "square_cover", lambda *a: None)
     monkeypatch.setattr(yt, "lyrics", lambda *a: None)
-    cfg = {"download_dir": str(tmp_path / "Music")}
+    cfg = {"download_dir": str(tmp_path / "Music"), "audio_format": "best"}   # (names: kept as they come)
     assert not d.saved("AAAAAAAAAAA", {"start": 0}, cfg)    # asked before: the caches must not keep this answer
     a = d.save("AAAAAAAAAAA", {"title": "Mix A", "sub": "Chan"}, dict(start=0, end=2, title="Intro", i=0, n=2), cfg)
     b = d.save("BBBBBBBBBBB", {"title": "Mix B", "sub": "Chan"}, dict(start=0, end=2, title="Intro", i=0, n=2), cfg)
@@ -382,3 +382,34 @@ def test_wrapped_month_and_the_month_before(tmp_path):
     assert wrapped.summary(2026, str(h), 11)["before"] == 0          # nothing in October: no comparison line
     assert "December 2026" in str(wrapped.text(s))
     assert wrapped.summary(2026, str(h))["label"] == "2026" and wrapped.summary(2026, str(h))["plays"] == 3
+
+
+def test_convert_opus_to_m4a_keeps_tags_and_chapters(tmp_path, monkeypatch):
+    import shutil, subprocess
+    import pytest
+    if not shutil.which("ffmpeg"):
+        pytest.skip("needs ffmpeg")
+    import mutagen
+    from mutagen.mp4 import MP4
+    from hum import download
+    music = tmp_path / "music"
+    music.mkdir()
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    src = music / "A - Mix.opus"
+    subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "sine=d=6", "-c:a", "libopus", str(src)], check=True)
+    f = mutagen.File(str(src))
+    f["title"], f["artist"], f["comment"] = ["Mix"], ["A"], ["https://www.youtube.com/watch?v=MIXMIXMIX01"]
+    f["lyrics"] = ["[00:01.00]hello"]
+    f["CHAPTER001"], f["CHAPTER001NAME"] = ["00:00:00.000"], ["One = 1"]
+    f["CHAPTER002"], f["CHAPTER002NAME"] = ["00:00:03.000"], ["Two; 2"]
+    f.save()
+    cfg = dict(download_dir=str(music))
+    assert download.convert(cfg, say=lambda *_: None) == (1, 0)
+    out = music / "A - Mix.m4a"
+    assert not src.exists() and out.exists()
+    m = MP4(str(out))
+    assert m["\xa9nam"] == ["Mix"] and m["\xa9lyr"] == ["[00:01.00]hello"]
+    assert download.load_index(cfg) == {"MIXMIXMIX01": "A - Mix.m4a"}
+    ch = subprocess.run(["ffprobe", "-v", "error", "-show_chapters", "-of", "csv=p=0", str(out)], capture_output=True, text=True).stdout
+    assert "One = 1" in ch and "Two; 2" in ch
