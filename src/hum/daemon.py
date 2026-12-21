@@ -137,6 +137,7 @@ class Daemon:
         self.swapping = None                               # the song being reloaded from its saved file
         self.sleep = None                                  # the sleep timer: {"at": monotonic deadline} or {"song": vid}
         self.fading = False                                # the sleep timer's fade: its volumes are not the user's
+        self.tick = asyncio.Event()                        # wakes the clock early: play, pause, a new song, a seek
         self.bcast_again = False
         self.saver = None                                  # the queue save on its way
         self.save_again = False
@@ -172,7 +173,6 @@ class Daemon:
         await self.c.observe("playlist-pos", lambda *_: (self.save_soon(), self.spawn(self.broadcast())))
         await self.c.observe("playlist-pos", lambda *_: self.spawn(self.check_autoplay()))
         await self.c.observe("playlist-count", lambda *_: self.spawn(self.check_autoplay()))
-        await self.c.observe("time-pos/full", self.on_time)
         await self.c.observe(mpv.META, lambda *_: self.spawn(self.broadcast()))
         await self.c.observe("user-data/hum/autoplay", lambda *_: self.spawn(self.broadcast()))
         await self.c.observe("loop-file", lambda *_: self.spawn(self.broadcast()))
@@ -180,7 +180,9 @@ class Daemon:
         for p in ("chapter-list", "ab-loop-a", "ab-loop-b"):
             await self.c.observe(p, lambda *_: (self.spawn(self.broadcast()), self.spawn(self.notify())))
         await self.c.observe("duration", self.on_duration)
-        self.c.on_event(lambda ev: ev.get("event") == "playback-restart" and self.spawn(self.broadcast()))
+        self.c.on_event(lambda ev: ev.get("event") == "playback-restart" and (self.tick.set(),
+                                                                              self.spawn(self.broadcast())))
+        self.spawn(self.clock())
         self.c.on_event(self.on_message)
         self.c.on_event(self.on_end_file)
         await self.start_companion()
@@ -230,6 +232,7 @@ class Daemon:
             for cmd in chapters.set_mode("off")[:3]:       # a chapter loop belongs to its video: never trap the next one
                 self.spawn(self.c.command(*cmd))
         self.vid = vid
+        self.tick.set()
         if self.vid:
             self.spawn(self.track_started(self.vid))
         self.spawn(self.notify())
@@ -239,6 +242,7 @@ class Daemon:
     def on_pause(self, _, paused):
         was = self.paused
         self.paused = bool(paused)
+        self.tick.set()
         if self.paused:
             self.paused_at = time.monotonic()
             self.save_soon()                               # the spot, now (a quit or a crash later keeps it)
@@ -319,7 +323,38 @@ class Daemon:
         print(f"hum daemon: auto-save: played {self.times[vid]} times: {vid}", flush=True)
         await self.download("song", src="auto", vid=vid)
 
-    def on_time(self, _, t):
+    async def clock(self):
+        """Read time-pos only when something is due: once a second while playing, or right at the next lyric
+        line or SponsorBlock segment. (Observing it, mpv sent it ~20 times a second: the daemon's main cost.)"""
+        while True:
+            delay = None                                   # paused, or nothing playing: sleep until told
+            if self.vid and not self.paused:
+                t = await self.c.get("time-pos")
+                if t is not None:
+                    self.on_time(t)
+                    delay = self.next_due(t)
+                else:
+                    delay = 0.5                            # (still loading)
+            try:
+                await asyncio.wait_for(self.tick.wait(), delay)
+            except asyncio.TimeoutError:
+                pass
+            self.tick.clear()
+
+    def next_due(self, t):
+        """Seconds until the clock should look again (≤ 1 s; sooner for a lyric line or a part to skip)."""
+        due = 1.0
+        if self.cfg.get("widget_lyrics", True) and self.lyric_apps():
+            ms = (self.lyr.get(self.vid) or ([], []))[0]
+            i = bisect.bisect_right(ms, t * 1000 + 300)
+            if i < len(ms):
+                due = min(due, (ms[i] - 300) / 1000 - t)
+        for s in (self.skips.get(self.vid) or ()) if self.cfg["sponsorblock"] else ():
+            if s["start"] > t:
+                due = min(due, s["start"] - t)
+        return max(0.05, due)
+
+    def on_time(self, t):
         if t is None or not self.vid:
             return
         p = self.listen                                    # the seconds that played: time-pos moving on by itself
