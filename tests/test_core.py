@@ -404,8 +404,14 @@ def test_convert_opus_to_m4a_keeps_tags_and_chapters(tmp_path, monkeypatch):
     f["CHAPTER001"], f["CHAPTER001NAME"] = ["00:00:00.000"], ["One = 1"]
     f["CHAPTER002"], f["CHAPTER002NAME"] = ["00:00:03.000"], ["Two; 2"]
     f.save()
+    mine = music / "my recording.opus"                 # not saved by hum (no YouTube link): left alone
+    shutil.copy(src, mine)
+    g = mutagen.File(str(mine))
+    g["comment"], g["genre"] = ["recorded at home"], ["Folk"]
+    g.save()
     cfg = dict(download_dir=str(music))
     assert download.convert(cfg, say=lambda *_: None) == (1, 0)
+    assert mine.exists() and not (music / "my recording.m4a").exists()
     out = music / "A - Mix.m4a"
     assert not src.exists() and out.exists()
     m = MP4(str(out))

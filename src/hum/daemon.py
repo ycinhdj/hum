@@ -208,6 +208,7 @@ class Daemon:
                 lyr = None
         lines = (lyr or {}).get("synced") or []
         self.lyr[vid] = ([ms for ms, _ in lines], [x for _, x in lines])
+        self.tick.set()                                    # (the clock times the next line from them)
         if len(self.lyr) > 50:
             self.lyr.pop(next(iter(self.lyr)))
 
@@ -274,6 +275,10 @@ class Daemon:
                     traceback.print_exc(file=sys.stdout)
                     sys.stdout.flush()
                     delay = 1.0
+            elif self.vid and self.lyric_apps():           # paused, and moved (a seek) or a new song: only the
+                t = await self.c.get("time-pos")           # widget's lyric line follows (nothing counted or skipped)
+                if t is not None:
+                    self.lyric_now(t)
             try:
                 await asyncio.wait_for(self.tick.wait(), delay)
             except asyncio.TimeoutError:
@@ -293,6 +298,14 @@ class Daemon:
                 due = min(due, s["start"] - t)
         return max(0.05, due)
 
+    def lyric_now(self, t):
+        """The widget's line of the lyrics, at t (sent when it changed)."""
+        if self.cfg.get("widget_lyrics", True) and self.lyric_apps():
+            line = self.lyric_at(t)
+            if line != self.lyr_line:
+                self.lyr_line = line
+                self.spawn(self.push(dict(lyric=line, vid=self.vid), need="lyrics"))
+
     def on_time(self, t):
         if t is None or not self.vid:
             return
@@ -301,11 +314,7 @@ class Daemon:
             if p["last"] is not None and 0 < t - p["last"] < 2:
                 p["secs"] += t - p["last"]
             p["last"] = t
-        if self.cfg.get("widget_lyrics", True) and self.lyric_apps():     # the widget's line of the lyrics
-            line = self.lyric_at(t)
-            if line != self.lyr_line:
-                self.lyr_line = line
-                self.spawn(self.push(dict(lyric=line, vid=self.vid), need="lyrics"))
+        self.lyric_now(t)
         if int(t // 15) != self.card_step and not self.companions:   # move the fallback notification's progress
             self.card_step = int(t // 15)
             self.spawn(self.notify())
@@ -545,7 +554,8 @@ class Daemon:
                 self.spawn(self.sleep_changed())            # the minutes left, on the widget and the TUI
         if self.sleep is not mine:
             return
-        vol = await self.c.get("volume", 50) or 50
+        vol = await self.c.get("volume")
+        vol = 50 if vol is None else vol                   # (0 is a volume: a silent player stays silent)
         self.fading = True
         try:
             for k in range(15, 0, -1):
@@ -553,6 +563,8 @@ class Daemon:
                     return
                 await self.c.command("set_property", "volume", vol * k / 15)
                 await asyncio.sleep(1)
+            if self.sleep is not mine:                     # called off (or replaced) in its last second
+                return
             await self.c.command("set_property", "pause", True)
         finally:
             await self.c.command("set_property", "volume", vol)
@@ -1079,6 +1091,8 @@ class Daemon:
             return
         await asyncio.sleep(0.3)                           # coalesce bursts (path + pause + meta)
         if self.companions:                                # the companion app shows the real media card
+            if self.notify_line == "companion":            # (the fallback card is gone already: no Termux:API call)
+                return
             await asyncio.to_thread(subprocess.run, ["termux-notification-remove", NOTE_ID], timeout=10)
             self.notify_line = "companion"
             return

@@ -149,6 +149,9 @@ def _main(argv=None):
     if flags - {"--json", "--card"}:
         raise SystemExit(f"hum: unknown option {sorted(flags - {'--json', '--card'})[0]} (see hum --help)")
     words = [w for w in argv if w not in flags]
+    if not words:
+        print(HELP, end="")
+        raise SystemExit(2)
     cmd, arg = words[0], " ".join(words[1:]).strip()
     a = type("Args", (), dict(json="--json" in flags, card="--card" in flags))
     if cmd in ("seek", "vol", "volume") and arg:
@@ -163,6 +166,13 @@ def _main(argv=None):
             raise SystemExit("hum: converting needs ffmpeg (pkg install ffmpeg)")
         print(f"converting the saved Opus songs in {download.target_dir(config.load())} to .m4a…")
         done, failed = download.convert(config.load())
+        if done and control.running():                     # a running player plays the .m4a from now on
+            try:
+                c = mpv.Client(timeout=2)
+                c.command("script-message", "hum-saved")
+                c.close()
+            except (OSError, mpv.MpvError):
+                pass
         print(f"converted {done}" + (f", {failed} failed" if failed else "") if done or failed else "nothing to convert")
         raise SystemExit(1 if failed else 0)
 

@@ -265,7 +265,8 @@ def ffmpeg_out(cmd, out, tmp, chs=(), encode=False):
     .m4a the chapters as its own chapter list (an Ogg file has them as CHAPTERnnn tags instead, from tag())."""
     if out.endswith(".m4a") and chs:
         meta = os.path.join(tmp, "chapters.txt")
-        esc = lambda t: re.sub(r"([=;#\\\n])", r"\\\1", t)
+        # (an MP4 chapter title holds 255 bytes: cut longer ones at a character, not inside one)
+        esc = lambda t: re.sub(r"([=;#\\\n])", r"\\\1", t.encode()[:250].decode(errors="ignore"))
         with open(meta, "w") as fh:
             fh.write(";FFMETADATA1\n")
             for c in chs:
@@ -287,9 +288,11 @@ def convert(cfg=None, say=print):
     import mutagen
     from mutagen.flac import Picture
     d = target_dir(cfg)
-    idx = dict(load_index(cfg))
+    if not os.path.isdir(d):
+        return 0, 0
     done = failed = 0
-    todo = sorted(f for f in os.listdir(d) if f.endswith((".opus", ".ogg")))
+    mine = set(load_index(cfg).values())               # only what hum saved: never someone's own recordings
+    todo = sorted(f for f in os.listdir(d) if f.endswith((".opus", ".ogg")) and f in mine)
     for k, name in enumerate(todo, 1):
         src = os.path.join(d, name)
         dest = os.path.join(d, os.path.splitext(name)[0] + ".m4a")
@@ -317,6 +320,7 @@ def convert(cfg=None, say=print):
                 tag(out, {kk: v for kk in ("title", "artist", "album", "albumartist", "date", "comment", "tracknumber")
                           if (v := t.get(kk))}, cover, t.get("lyrics"))
                 shutil.move(out, dest)
+            idx = dict(load_index(cfg))                    # (read again: the daemon may have saved songs meanwhile)
             for kk, v in list(idx.items()):
                 if v == name:
                     idx[kk] = os.path.basename(dest)
