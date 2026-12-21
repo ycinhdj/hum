@@ -413,3 +413,30 @@ def test_convert_opus_to_m4a_keeps_tags_and_chapters(tmp_path, monkeypatch):
     assert download.load_index(cfg) == {"MIXMIXMIX01": "A - Mix.m4a"}
     ch = subprocess.run(["ffprobe", "-v", "error", "-show_chapters", "-of", "csv=p=0", str(out)], capture_output=True, text=True).stdout
     assert "One = 1" in ch and "Two; 2" in ch
+
+
+def test_http_helpers_offline(monkeypatch):
+    """SponsorBlock, oEmbed and lyrics go through urllib.request (imported inside them): a faked urlopen must be
+    reached and its JSON used. (0.4.21 broke these with a local `import urllib.request` that shadowed urllib.)"""
+    import io
+    import json
+    import urllib.request
+    vid = "u7K72X4eo_s"
+    replies = {
+        "sponsor.ajay.app": [dict(videoID=vid, segments=[dict(segment=[10.0, 20.0], category="music_offtopic")])],
+        "oembed": dict(title="A Song", author_name="Band - Topic"),
+    }
+
+    class Reply(io.BytesIO):
+        def __enter__(self):
+            return self
+
+    def fake(req, timeout=None):
+        url = req.full_url if hasattr(req, "full_url") else req
+        key = next(k for k in replies if k in url)
+        return Reply(json.dumps(replies[key]).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    assert yt.sponsor_segments(vid) == [dict(start=10.0, end=20.0, category="music_offtopic")]
+    o = yt.oembed(vid)
+    assert (o["title"], o["sub"]) == ("A Song", "Band")

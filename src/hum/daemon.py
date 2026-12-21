@@ -262,12 +262,18 @@ class Daemon:
         while True:
             delay = None                                   # paused, or nothing playing: sleep until told
             if self.vid and not self.paused:
-                t = await self.c.get("time-pos")
-                if t is not None:
-                    self.on_time(t)
-                    delay = self.next_due(t)
-                else:
-                    delay = 0.5                            # (still loading)
+                try:
+                    t = await self.c.get("time-pos")
+                    if t is not None:
+                        self.on_time(t)
+                        delay = self.next_due(t)
+                    else:
+                        delay = 0.5                        # (still loading)
+                except Exception:                          # one bad tick must not stop the clock for good
+                    import traceback
+                    traceback.print_exc(file=sys.stdout)
+                    sys.stdout.flush()
+                    delay = 1.0
             try:
                 await asyncio.wait_for(self.tick.wait(), delay)
             except asyncio.TimeoutError:
