@@ -1,2 +1,2 @@
 """hum: YouTube music in your terminal."""
-__version__ = "0.4.22"
+__version__ = "0.4.23"
