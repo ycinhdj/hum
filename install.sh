@@ -94,7 +94,7 @@ main() {
         need=
         have python3 || need="$need python3"
         have mpv || need="$need mpv"
-        have node || have deno || need="$need nodejs"
+        have node || have deno || have bun || have qjs || need="$need nodejs"
         if [ -n "$need" ]; then
             die "first install:$need  (e.g. sudo apt install$need python3-venv, or your distro's equivalent)"
         fi

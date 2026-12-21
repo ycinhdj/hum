@@ -77,7 +77,7 @@ One command, on Termux (aarch64, arm, x86_64, i686) and desktop Linux:
 
 - **Termux:** installs `mpv`, `nodejs`, `python-pillow` and `termux-api` with `pkg` when they're missing. It also opens the
   Android installer for the companion app (one tap). Install the Termux:API app from F-Droid too, for the wake lock.
-- **Linux:** needs `mpv`, Python 3.11+ (with `venv`) and `node` or `deno` (and `ffmpeg` for downloads). If one is missing, the installer says what to install.
+- **Linux:** needs `mpv`, Python 3.11+ (with `venv`) and a JavaScript engine for YouTube's challenges: `node`, `deno`, `bun` or `quickjs` (`qjs`); node is the fastest, quickjs the smallest (and `ffmpeg` for downloads). If one is missing, the installer says what to install.
 - **Either way:** hum goes into its own virtualenv (`~/.local/share/hum`), checked against the release's `SHA256SUMS`.
 
 `hum update` updates hum, yt-dlp and the companion app. Options:
@@ -185,6 +185,7 @@ scope = "music"        # or "video"
 mpv_args = []          # e.g. ["--af=loudnorm"]
 download_dir = ""      # default: Music/hum on the phone, ~/Music/hum elsewhere
 offline = true         # play saved songs from the download folder instead of streaming them
+js_runtime = ""        # yt-dlp's JavaScript engine: node, deno, bun or quickjs; empty: the first one installed
 chapter_skip = true    # ⏭ / ⏮ go chapter by chapter in a video that has chapters
 even_volume = false    # level loud and quiet songs (V in the TUI switches it, and that choice is kept)
 widget_lyrics = true   # the line being sung, on the widget

@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 
-from . import config, mpv, paths
+from . import config, mpv, paths, yt
 
 
 def ytdlp_path():
@@ -22,7 +22,7 @@ def mpv_args(sock):
             f"--input-ipc-server={sock}",
             f"--script-opts-append=ytdl_hook-ytdl_path={ytdlp_path()}",
             "--ytdl-format=bestaudio/best",
-            "--ytdl-raw-options-append=js-runtimes=node",
+            f"--ytdl-raw-options-append=js-runtimes={yt.js_runtime()}",
             "--prefetch-playlist=yes", "--cache=yes", "--demuxer-max-bytes=64MiB",
             f"--volume={saved_volume(c['volume'])}", "--volume-max=130",
             f"--log-file={paths.state('mpv.log')}",

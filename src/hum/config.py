@@ -20,6 +20,7 @@ DEFAULTS = dict(
     auto_save=3,          # a song you played this many times (30 s or more each) is saved for offline; 0: never
     widget_lyrics=True,   # the line of the lyrics being sung, on the widget (when the song has timed lyrics)
     chapter_skip=True,    # in a video with chapters, ⏭ / ⏮ go chapter by chapter (⏭ twice quickly: the next video)
+    js_runtime="",        # yt-dlp's JavaScript engine: "node", "deno", "bun" or "quickjs"; empty: the first one installed
     offline=True,         # play a song from the download folder, when it is saved there, instead of streaming it
 )
 

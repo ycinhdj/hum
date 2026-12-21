@@ -30,9 +30,23 @@ def ytm():
     return _ytm
 
 
+_JS = (("node", "node"), ("deno", "deno"), ("bun", "bun"), ("quickjs", "qjs"))   # fastest first (node: JIT)
+
+
+def js_runtime():
+    """The JavaScript engine yt-dlp solves YouTube's challenges with: config js_runtime, else the first one
+    installed. (quickjs-ng is ~1 MB against node's ~170 MB, but costs ~4 s and ~3 s of CPU more per song.)"""
+    import shutil
+    from . import config
+    want = config.load().get("js_runtime") or ""
+    if want:
+        return want
+    return next((name for name, exe in _JS if shutil.which(exe)), "node")
+
+
 def ydl(url, end=None, flat=True):
     import yt_dlp
-    opts = dict(quiet=True, no_warnings=True, skip_download=True, js_runtimes={"node": {}})
+    opts = dict(quiet=True, no_warnings=True, skip_download=True, js_runtimes={js_runtime(): {}})
     if flat:
         opts["extract_flat"] = "in_playlist"
     if end:

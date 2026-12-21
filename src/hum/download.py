@@ -81,7 +81,7 @@ def source(vid, progress=None, cancel=None, fmt="best"):
             if total:
                 progress(min(99.0, 100.0 * d.get("downloaded_bytes", 0) / total))
 
-    opts = dict(quiet=True, no_warnings=True, noprogress=True, js_runtimes={"node": {}},
+    opts = dict(quiet=True, no_warnings=True, noprogress=True, js_runtimes={yt.js_runtime(): {}},
                 format="bestaudio[ext=m4a]/bestaudio/best" if fmt == "m4a" else "bestaudio/best", outtmpl=paths.cache("downloads", f"{vid}.%(ext)s"),
                 http_chunk_size=10 << 20, retries=5, progress_hooks=[hook])
     with yt_dlp.YoutubeDL(opts) as y:
