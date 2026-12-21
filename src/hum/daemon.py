@@ -25,75 +25,8 @@ import time
 from . import art, chapters, config, download, mpv, paths, yt
 
 
-def ytdlp_path():
-    """The yt-dlp that belongs to this Python (an installed hum lives in a venv, off PATH), else PATH's."""
-    own = os.path.join(os.path.dirname(sys.executable), "yt-dlp")
-    return own if os.access(own, os.X_OK) else (shutil.which("yt-dlp") or "yt-dlp")
-
-
-def mpv_args(sock):
-    c = config.load()
-    return ["mpv", "--idle=yes", "--no-video", "--no-terminal", "--force-window=no",
-            f"--input-ipc-server={sock}",
-            f"--script-opts-append=ytdl_hook-ytdl_path={ytdlp_path()}",
-            "--ytdl-format=bestaudio/best",
-            "--ytdl-raw-options-append=js-runtimes=node",
-            "--prefetch-playlist=yes", "--cache=yes", "--demuxer-max-bytes=64MiB",
-            f"--volume={saved_volume(c['volume'])}", "--volume-max=130",
-            f"--log-file={paths.state('mpv.log')}",
-            f"--script={os.path.join(os.path.dirname(__file__), 'assets', 'offline.lua')}",   # saved copies, not streams
-            *c["mpv_args"]]
-
-
-def saved_volume(default):
-    try:
-        with open(paths.state("volume")) as f:
-            return max(0, min(130, int(float(f.read()))))
-    except (OSError, ValueError):
-        return default
-
-
-COMPANION = "user-data/hum/companion"                     # true while the Android companion app is connected
-NOTE_ID = os.environ.get("HUM_NOTIFICATION_ID", "hum")    # the Termux:API notification (another id for tests)
-
-
-def wake_companion():
-    """Ask Android to start the companion app. It only works while Termux is on screen (Android blocks
-    activity starts from the background), so the daemon retries, and every hum command or TUI start calls this."""
-    if "com.termux" in os.environ.get("PREFIX", "") and shutil.which("am"):
-        subprocess.Popen(["am", "start", "-n", "com.ycinhdj.hum/.Launch"], stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-
-
-def running():
-    try:
-        mpv.Client(timeout=2).close()
-        return True
-    except OSError:
-        return False
-
-
-def ensure():
-    """Start the daemon (and mpv) unless it is already up. Returns True once the socket answers."""
-    if running():
-        return True
-    log = open(paths.state("daemon.log"), "a")
-    subprocess.Popen([sys.executable, "-m", "hum", "daemon"], stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                     start_new_session=True, close_fds=True)
-    if not mpv.wait_socket(timeout=15):
-        return False
-    end = time.time() + 15                                 # the daemon restores the last queue first
-    while time.time() < end:
-        try:
-            c = mpv.Client(timeout=2)
-            ready = c.get("user-data/hum/ready")
-            c.close()
-            if ready:
-                return True
-        except OSError:
-            pass
-        time.sleep(0.1)
-    return True
+from .control import (COMPANION, NOTE_ID, ensure, mpv_args, quit, running, saved_volume,  # noqa: F401
+                      wait_gone, wake_companion, ytdlp_path)                     # (moved: hum's CLI loads only them)
 
 
 class Daemon:
@@ -1203,34 +1136,6 @@ def _history(n):
         except ValueError:
             pass
     return out
-
-
-def quit():
-    """Stop the player: through the daemon (it saves the spot first), straight to mpv if it doesn't."""
-    try:
-        c = mpv.Client(timeout=3)
-        c.command("script-message", "hum-quit")
-        end = time.monotonic() + 3
-        while time.monotonic() < end:
-            time.sleep(0.1)
-            c.command("get_property", "pause")             # raises once mpv is gone
-        c.command("quit")                                  # (still there: an older daemon, or a stuck one)
-    except (OSError, mpv.MpvError):
-        pass
-
-
-def wait_gone(timeout=15):
-    """After `quit`: wait until the daemon has finished exiting (its lock is free), so a restart starts clean."""
-    end = time.monotonic() + timeout
-    with open(paths.state("daemon.lock"), "w") as lock:
-        while time.monotonic() < end:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                fcntl.flock(lock, fcntl.LOCK_UN)
-                return True
-            except BlockingIOError:
-                time.sleep(0.2)
-    return False
 
 
 def main():

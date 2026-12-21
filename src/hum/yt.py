@@ -8,13 +8,11 @@ All functions block: callers run them in a worker thread.
 """
 from __future__ import annotations
 
-import concurrent.futures as cf
 import hashlib
 import json
 import os
 import re
 import urllib.parse
-import urllib.request
 
 from . import paths
 
@@ -145,7 +143,8 @@ def view(title, sub="", sections=(), **kw):
 def search(q, scope="music"):
     if scope == "music":
         m = ytm()
-        with cf.ThreadPoolExecutor(4) as ex:
+        import concurrent.futures
+        with concurrent.futures.ThreadPoolExecutor(4) as ex:
             songs = ex.submit(m.search, q, filter="songs", limit=20)
             artists = ex.submit(m.search, q, filter="artists", limit=5)
             albums = ex.submit(m.search, q, filter="albums", limit=8)
@@ -214,6 +213,7 @@ def artist(id, fallback=True):
 
 def oembed(vid):
     u = "https://www.youtube.com/oembed?" + urllib.parse.urlencode(dict(url=watch_url(vid), format="json"))
+    import urllib.request
     with urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=8) as r:
         j = json.load(r)
     return dict(type="video", id=vid, title=j.get("title"), sub=re.sub(r"\s*-\s*Topic$", "", j.get("author_name") or ""), thumb=vthumb(vid))
@@ -291,6 +291,7 @@ def sponsor_segments(vid, categories=("music_offtopic",)):
     pre = hashlib.sha256(vid.encode()).hexdigest()[:4]
     u = f"https://sponsor.ajay.app/api/skipSegments/{pre}?" + urllib.parse.urlencode(dict(categories=json.dumps(list(categories))))
     try:
+        import urllib.request
         with urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=8) as r:
             data = json.load(r)
     except Exception:
@@ -326,6 +327,7 @@ def _no_brackets(s):
 def lrclib(title, artist, duration=None):
     """LRCLIB synced lyrics; a hit only counts if it is the same song (title, artist or length must agree)."""
     def get(path, **q):
+        import urllib.request
         req = urllib.request.Request(f"https://lrclib.net/api/{path}?" + urllib.parse.urlencode({k: v for k, v in q.items() if v}), headers=UA)
         with urllib.request.urlopen(req, timeout=10) as r:
             return json.load(r)

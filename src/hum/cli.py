@@ -1,8 +1,6 @@
 """hum's command line: `hum` opens the player; the subcommands drive it from scripts, widgets and notifications."""
 from __future__ import annotations
 
-import argparse
-import asyncio
 import datetime
 import json
 import os
@@ -10,7 +8,7 @@ import re
 import shutil
 import sys
 
-from . import __version__, chapters, config, daemon, mpv, yt
+from . import __version__, chapters, config, control, mpv, yt
 from .fmt import clock
 
 HELP = """\
@@ -58,7 +56,7 @@ def _items(arg):
 
 
 def _client():
-    if not daemon.ensure():
+    if not control.ensure():
         raise SystemExit("hum: could not start mpv (see ~/.local/state/hum/mpv.log)")
     return mpv.Client()
 
@@ -84,6 +82,7 @@ def status(c, as_json=False):
 async def _download(kind, i):
     """Ask the player to save it and follow along (progress on a terminal); 0 once saved, 1 if not."""
     c = await mpv.AsyncClient().connect()
+    import asyncio
     me, done = f"cli-{os.getpid()}", asyncio.get_running_loop().create_future()
     tty = sys.stdout.isatty()
 
@@ -138,20 +137,20 @@ def _main(argv=None):
         print(f"hum {__version__}")
         return
     if argv[0] == "daemon":
+        from . import daemon
         return daemon.main()
     if argv[0] == "update":
         import shlex
         import subprocess
         args = " ".join(shlex.quote(a) for a in argv[1:])
         raise SystemExit(subprocess.call(["sh", "-c", f"curl -fsSL {INSTALLER} | sh -s -- {args}"]))
-    p = argparse.ArgumentParser(prog="hum", usage=HELP, add_help=False)
-    p.add_argument("cmd")
-    p.add_argument("rest", nargs="*")
-    p.add_argument("--json", action="store_true")
-    p.add_argument("--card", action="store_true")
-    a = p.parse_args(argv)
-    arg = " ".join(a.rest).strip()
-    cmd = a.cmd
+    # (by hand, not argparse: on Python 3.14 it loads ~45 ms of modules, for two flags)
+    flags = {w for w in argv if w.startswith("--")}
+    if flags - {"--json", "--card"}:
+        raise SystemExit(f"hum: unknown option {sorted(flags - {'--json', '--card'})[0]} (see hum --help)")
+    words = [w for w in argv if w not in flags]
+    cmd, arg = words[0], " ".join(words[1:]).strip()
+    a = type("Args", (), dict(json="--json" in flags, card="--card" in flags))
     if cmd in ("seek", "vol", "volume") and arg:
         try:
             float(arg)
@@ -206,17 +205,17 @@ def _main(argv=None):
         return
 
     if cmd == "quit":
-        if daemon.running():
-            daemon.quit()
-            daemon.wait_gone()                             # so `hum quit; hum play` restarts cleanly
+        if control.running():
+            control.quit()
+            control.wait_gone()                             # so `hum quit; hum play` restarts cleanly
         return
-    if cmd in ("status", "queue") and not daemon.running():
+    if cmd in ("status", "queue") and not control.running():
         print("hum is not running")
         return
 
     c = _client()
-    if c.get(daemon.COMPANION) is False and config.load()["companion"]:
-        daemon.wake_companion()                            # Termux is on screen now: Android allows the launch
+    if c.get(control.COMPANION) is False and config.load()["companion"]:
+        control.wake_companion()                            # Termux is on screen now: Android allows the launch
     if cmd == "play" and not arg or cmd == "resume":
         c.command("set_property", "pause", False)
     elif cmd in ("play", "add", "next-up"):
@@ -293,6 +292,7 @@ def _main(argv=None):
         if words[:1] not in ([], ["chapter"]) or len(words) > 2 or len(words) == 2 and not words[1].isdigit():
             raise SystemExit("usage: hum download [chapter [N] | queue]")
         i = str(int(words[1]) - 1) if len(words) == 2 else ""
+        import asyncio
         raise SystemExit(asyncio.run(_download(words[0] if words else "song", i)))
     elif cmd in ("chapters", "chapter", "loop"):
         chs = chapters.parse(c.get("chapter-list"), c.get("duration"))

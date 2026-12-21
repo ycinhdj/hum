@@ -364,8 +364,8 @@ class HumApp(App):
                   "chapter-list", "chapter", "ab-loop-a", "ab-loop-b", "loop-file", mpv.META, "user-data/hum/autoplay",
                   "user-data/hum/download", "stream-path", "user-data/hum/sleep", "user-data/hum/even"):
             await self.c.observe(p, self.on_prop)
-        await self.c.observe("time-pos", self.on_time)
-        self.c.on_event(self.on_message)
+        self.time_due = True                               # read time-pos at the next tick (it isn't observed:
+        self.c.on_event(self.on_message)                   # mpv would send it ~20 times a second)
         self.set_interval(0.25, self.tick)
         self.load_home()
         self.query_one("#results" if any(self.rows) else "#search").focus()
@@ -384,6 +384,8 @@ class HumApp(App):
         key = {"user-data/hum/autoplay": "autoplay", "user-data/hum/download": "download",
                "user-data/hum/sleep": "sleep", "user-data/hum/even": "even"}.get(name, name)
         self.st[key] = value
+        if name in ("path", "pause", "duration"):
+            self.time_due = True
         if name == "path":
             vid = yt.vid_of(value or "")
             if vid != self.st.get("vid"):
@@ -403,6 +405,8 @@ class HumApp(App):
     def on_message(self, ev):
         """The daemon's download news (script-message hum-status text level)."""
         a = ev.get("args") or []
+        if ev.get("event") == "playback-restart":          # a seek (also while paused): the clock moved
+            self.time_due = True
         if ev.get("event") == "client-message" and len(a) >= 2 and a[0] == "hum-status":
             level = a[2] if len(a) > 2 else "info"
             self.notify(a[1], severity="error" if level == "error" else "information", timeout=4 if level != "info" else 3)
@@ -413,8 +417,11 @@ class HumApp(App):
         if (old is None) != (value is None) or value is not None and int(old) != int(value):
             self.dirty.add("bar")                          # the clock moved on (a redraw a second, not four)
 
-    def tick(self):
+    async def tick(self):
         """4 times a second: redraw what changed (paused and idle: nothing). Lyrics follow the song closely."""
+        if self.time_due or self.st.get("path") and not self.st.get("pause"):
+            self.time_due = False
+            self.on_time(None, await self.c.get("time-pos"))
         cur = self.query_one(ContentSwitcher).current
         singing = cur == "lyrics" and not self.st.get("pause") and self.st.get("time-pos") is not None
         if "bar" in self.dirty or singing:

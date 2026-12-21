@@ -5,7 +5,6 @@ All of hum's shared state lives in the mpv process: the playlist is the queue, a
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import socket as _socket
 import time
@@ -145,6 +144,7 @@ class AsyncClient:
 
     def __init__(self, path=None):
         self.path = path or paths.socket()
+        import asyncio                                     # (here, not at the top: the CLI never needs it)
         self.rid = 0
         self.pending: dict[int, asyncio.Future] = {}
         self.observers: dict[int, callable] = {}
@@ -154,6 +154,7 @@ class AsyncClient:
         self.closed = asyncio.Event()
 
     async def connect(self):
+        import asyncio
         self.reader, self.writer = await asyncio.open_unix_connection(self.path, limit=16 * 1024 * 1024)
         self.task = asyncio.create_task(self._read())
         return self
@@ -196,6 +197,7 @@ class AsyncClient:
             raise MpvError("mpv went away")
         c = cmd[0] if len(cmd) == 1 and isinstance(cmd[0], (dict, list)) else list(cmd)
         self.rid += 1
+        import asyncio
         fut = asyncio.get_running_loop().create_future()
         self.pending[self.rid] = fut
         self.writer.write(_wire(c, self.rid))
