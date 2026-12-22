@@ -141,7 +141,9 @@ main() {
     # yt-dlp solves YouTube's challenges with a JavaScript engine, in a version it supports (node 22+, deno 2.3+,
     # QuickJS-ng 0.12+); distros often ship an older node (Debian 13: 20, Ubuntu 24.04: 18), and then most songs
     # fail with 403. None of those here: deno from PyPI, in hum's own folder (yt-dlp looks there first)
-    if ! "$venv/bin/python" -c 'import sys; from hum import yt; sys.exit(not yt.js_supported())' 2>/dev/null; then
+    # (Termux's node is new; a hum from before this check has no js_supported: then leave it be)
+    if [ $termux = 0 ] && ! "$venv/bin/python" -c 'import sys; from hum import yt
+f = getattr(yt, "js_supported", None); sys.exit(0 if f is None or f() else 1)' 2>/dev/null; then
         say "no JavaScript engine yt-dlp supports (node 22+ or deno 2.3+): adding deno to hum's folder"
         pip install --upgrade "deno>=2.3" \
             || warn "could not install deno: install node 22+ or deno yourself, or most songs won't play"
