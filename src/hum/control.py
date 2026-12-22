@@ -39,7 +39,9 @@ def mpv_args(sock, ytdl=None):
             f"--script-opts-append=ytdl_hook-ytdl_path={ytdl or ytdlp_path()}",
             "--ytdl-format=bestaudio/best",
             f"--ytdl-raw-options-append=js-runtimes={yt.js_runtime()}",
-            "--prefetch-playlist=yes", "--cache=yes", "--demuxer-max-bytes=64MiB",
+            # (no --prefetch-playlist: for a YouTube link it fetched the watch *page*, not the audio; the daemon
+            # looks the next song up itself, and a saved one opens at once)
+            "--cache=yes", "--demuxer-max-bytes=64MiB",
             f"--volume={saved_volume(c['volume'])}", "--volume-max=130",
             f"--log-file={paths.state('mpv.log')}",
             f"--script={os.path.join(os.path.dirname(__file__), 'assets', 'offline.lua')}",   # saved copies, not streams
