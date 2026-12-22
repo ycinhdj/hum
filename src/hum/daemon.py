@@ -194,6 +194,8 @@ class Daemon:
         was = self.paused
         self.paused = bool(paused)
         self.tick.set()
+        if not self.paused and was:
+            self.look_ahead()                              # (a pause can have covered the moment it was due)
         if self.paused:
             self.paused_at = time.monotonic()
             if not was:
@@ -987,8 +989,11 @@ class Daemon:
         # failed to open gets a fresh link once, instead of being skipped for one it didn't ask for
         eid = ev.get("playlist_entry_id")
         if ev.get("event") == "end-file" and ev.get("reason") == "error" and ev.get("file_error") \
-                and eid is not None and eid not in self.retried and self.loading == [eid, False]:
-            # (only a song that never made a sound: one that dropped mid-way would start again from 0:00)
+                and eid is not None and eid not in self.retried \
+                and (ev.get("file_error") == "no audio or video data played"
+                     or self.loading[1] is not True and self.loading[0] in (eid, None)):
+            # (only a song that never made a sound: one that dropped mid-way would start again from 0:00; mpv
+            # reports a playback restart even for a stream that then gave nothing, so its own word counts too)
             if len(self.retried) > 500:
                 self.retried.clear()
             self.retried.add(eid)
@@ -1020,6 +1025,9 @@ class Daemon:
     async def retry_entry(self, eid, why):
         pl = await self.c.get("playlist") or []
         i = next((k for k, e in enumerate(pl) if e.get("id") == eid), None)
+        url = pl[i].get("filename") if i is not None else None
+        if self.resolver and url in self.resolver.failed:  # (yt-dlp found no stream at all: another go won't either)
+            return
         if i is not None:
             print(f"hum daemon: a song failed to open ({why}): trying it once more", flush=True)
             if self.resolver:

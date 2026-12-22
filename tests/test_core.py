@@ -599,7 +599,7 @@ def test_retry_only_before_sound(monkeypatch):
     d = daemon.Daemon.__new__(daemon.Daemon)
     d.retried, d.loading, tried = set(), [None, None], []
     d.sleep = None
-    d.spawn = lambda coro: (tried.append(1), coro.close())
+    d.spawn = lambda coro: (coro.__name__ == "retry_entry" and tried.append(1), coro.close())
     bad = dict(event="end-file", reason="error", file_error="loading failed", playlist_entry_id=7)
     d.on_restart(dict(event="start-file", playlist_entry_id=7))
     d.on_end_file(bad)
@@ -609,3 +609,61 @@ def test_retry_only_before_sound(monkeypatch):
     d.loading[1] = True                                            # it made a sound, then dropped
     d.on_end_file(dict(bad, playlist_entry_id=8))
     assert tried == [1]
+    import threading as _t
+    d.resolver, d.listen, d.tick = None, None, _t.Event()
+
+    async def nothing():
+        pass
+    d.broadcast = nothing
+    d.on_restart(dict(event="start-file", playlist_entry_id=9))     # a dead link: mpv says "restarted", then
+    d.on_restart(dict(event="playback-restart"))                    # that nothing played
+    d.look_ahead = lambda: None
+    d.on_end_file(dict(bad, playlist_entry_id=9, file_error="no audio or video data played"))
+    assert tried == [1, 1]
+
+
+def test_skipped_lookup_stops(tmp_path, monkeypatch):
+    """mpv kills the shim when a song is skipped mid-lookup: the daemon then stops that yt-dlp, unless it is the
+    look-ahead's own (wanted next anyway)."""
+    import asyncio as _a
+    import signal
+    import tempfile
+    from hum import resolve
+    monkeypatch.setenv("XDG_STATE_HOME", tempfile.mkdtemp(prefix="h"))      # (a socket path has ~100 bytes)
+    real = tmp_path / "yt-dlp"
+    real.write_text(f"#!/bin/sh\necho $$ > '{tmp_path}/pid-'\"$(echo \"$*\" | tr -dc a-c | tail -c 1)\"\nexec sleep 30\n")
+    real.chmod(0o700)
+    hook = ["-J", "--"]
+    a, b = "https://www.youtube.com/watch?v=aaaaaaaaaaa", "https://www.youtube.com/watch?v=bbbbbbbbbbb"
+
+    def alive(name):
+        try:
+            os.kill(int((tmp_path / name).read_text()), 0)
+            return True
+        except (OSError, ValueError):
+            return False
+
+    async def scenario():
+        r = resolve.Resolver(str(real))
+        server = await r.serve()
+        r.last = hook + [a]
+        for url in (a, b):
+            if url == b:
+                r.ahead(b)                                         # b: the look-ahead started it
+            p = subprocess.Popen([r.wrapper(), *hook, url])
+            for _ in range(50):
+                await _a.sleep(0.1)
+                if (tmp_path / ("pid-" + url[-1])).exists():
+                    break
+            p.send_signal(signal.SIGKILL)                          # the song is skipped: mpv kills the shim
+            p.wait()
+            await _a.sleep(0.5)
+        assert not alive("pid-a") and alive("pid-b")
+        for t in list(r.busy.values()):
+            t.cancel()
+        await _a.sleep(0.3)
+        server.close()
+        await server.wait_closed()
+        assert not alive("pid-b")
+
+    _a.run(scenario())

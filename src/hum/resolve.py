@@ -20,7 +20,7 @@ import time
 
 from . import paths
 
-KEEP = 3600                                                # seconds an answer is used (stream links last ~6 h)
+AHEAD_MARGIN = 2 * 3600                                    # a link looked up ahead must have 2 h left (links last ~6 h)
 
 
 def url_of(args):
@@ -36,6 +36,9 @@ class Resolver:
         self.cache = {}                                    # the command (a tuple) -> (when, stdout)
         self.busy = {}                                     # the same -> its run under way (one per command)
         self.last = None                                   # the hook's last arguments, to ask ahead with
+        self.waiting = {}                                  # the same -> how many shims wait for it
+        self.mine = set()                                  # commands the look-ahead started (kept if mpv skips)
+        self.failed = set()                                # links yt-dlp itself failed on, last time
         self.sock = paths.state("ytdl.sock")
         self.hits = self.runs = 0
 
@@ -78,7 +81,22 @@ class Resolver:
                 reply = dict(code=None)                    # not the hook's question: the shim runs yt-dlp itself
             else:
                 self.last = args
-                reply = await self.answer(tuple(args))
+                key = tuple(args)
+                ask = asyncio.ensure_future(self.answer(key))
+                gone = asyncio.ensure_future(reader.read(1))   # (EOF: mpv killed the shim, e.g. the song was skipped)
+                self.waiting[key] = self.waiting.get(key, 0) + 1
+                try:
+                    await asyncio.wait([ask, gone], return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    self.waiting[key] -= 1
+                    gone.cancel()
+                if not ask.done():                         # nobody wants this one now: stop its yt-dlp,
+                    ask.cancel()                           # unless it's the look-ahead's or someone else waits
+                    run = self.busy.get(key)
+                    if run and not self.waiting.get(key) and key not in self.mine:
+                        run.cancel()
+                    return
+                reply = ask.result()
             writer.write((json.dumps(reply) + "\n").encode())
             await writer.drain()
         except Exception:
@@ -86,9 +104,10 @@ class Resolver:
         finally:
             writer.close()
 
-    def fresh(self, key, keep=KEEP):
+    def fresh(self, key, margin=0):
+        """The kept answer for this command, if its stream links are good for `margin` seconds more."""
         hit = self.cache.get(key)
-        return hit if hit and time.time() - hit[0] < keep else None
+        return hit if hit and hit[0] - margin > time.time() else None
 
     async def answer(self, key):
         hit = self.fresh(key)
@@ -101,28 +120,39 @@ class Resolver:
 
     async def _run(self, key):
         self.runs += 1
+        p = None
         try:
             p = await asyncio.create_subprocess_exec(self.real, *key, stdin=asyncio.subprocess.DEVNULL,
                                                      stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
             out, err = await p.communicate()
             out, err = out.decode(errors="replace"), err.decode(errors="replace")
             if p.returncode == 0 and out.strip():
-                self.cache[key] = (time.time(), out)
+                self.cache[key] = (good_until(out), out)
+                self.failed.discard(key[-1])
                 while len(self.cache) > 12:                # (long JSONs, ~0.7 MB each: keep the newest few)
                     self.cache.pop(min(self.cache, key=lambda k: self.cache[k][0]))
+            else:
+                self.failed.add(key[-1])                   # (yt-dlp itself couldn't: no point retrying the stream)
             return dict(code=p.returncode, out=out, err=err)
         except OSError as e:
             return dict(code=None, err=str(e))             # (couldn't run it: the shim tries itself)
+        except asyncio.CancelledError:
+            if p and p.returncode is None:
+                p.kill()
+                await p.wait()
+            raise
         finally:
             self.busy.pop(key, None)
+            self.mine.discard(key)
 
     def ahead(self, url):
         """Look this link up now, the way the hook asked last time (only after it has asked once)."""
         if not self.last or not url or url_of(self.last) is None:
             return None
         key = (*self.last[:-1], url)
-        if key in self.busy or self.fresh(key, KEEP / 2):  # (half: a link looked up ahead has time left to play)
+        if key in self.busy or self.fresh(key, AHEAD_MARGIN):
             return None
+        self.mine.add(key)
         self.busy[key] = t = asyncio.ensure_future(self._run(key))
         t.add_done_callback(lambda t: t.cancelled() or t.result().get("code") == 0 or print(
             "hum daemon: looking the next song up failed: "
@@ -133,3 +163,10 @@ class Resolver:
         """A stream from this link failed: its next lookup goes to YouTube again."""
         for k in [k for k in self.cache if k[-1] == url]:
             self.cache.pop(k, None)
+
+
+def good_until(out):
+    """Until when the stream links in yt-dlp's answer work: the earliest expire= in them, less 10 minutes
+    (5 hours from now if they don't say: YouTube's last ~6)."""
+    ends = [int(x) for x in re.findall(r"[?&/]expire[=/](\d{9,11})", out)]
+    return (min(ends) - 600) if ends else time.time() + 5 * 3600
