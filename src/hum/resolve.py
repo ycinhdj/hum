@@ -123,8 +123,11 @@ class Resolver:
         key = (*self.last[:-1], url)
         if key in self.busy or self.fresh(key, KEEP / 2):  # (half: a link looked up ahead has time left to play)
             return None
-        self.busy[key] = asyncio.ensure_future(self._run(key))
-        return self.busy[key]
+        self.busy[key] = t = asyncio.ensure_future(self._run(key))
+        t.add_done_callback(lambda t: t.cancelled() or t.result().get("code") == 0 or print(
+            "hum daemon: looking the next song up failed: "
+            + ((t.result().get("err") or "").strip().splitlines() or ["?"])[-1][:200], flush=True))
+        return t
 
     def forget(self, url):
         """A stream from this link failed: its next lookup goes to YouTube again."""
