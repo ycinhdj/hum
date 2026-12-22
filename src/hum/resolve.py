@@ -113,10 +113,17 @@ class Resolver:
         hit = self.fresh(key)
         if hit:
             self.hits += 1
-            return dict(code=0, out=hit[1], err="")
-        if key not in self.busy:
-            self.busy[key] = asyncio.ensure_future(self._run(key))
-        return await asyncio.shield(self.busy[key])
+            reply = dict(code=0, out=hit[1], err="")
+        else:
+            if key not in self.busy:
+                self.busy[key] = asyncio.ensure_future(self._run(key))
+            reply = await asyncio.shield(self.busy[key])
+        # YouTube's links work from `available_at` (~3 s after the lookup): mpv 0.42 waits for it itself, older
+        # ones don't; waiting here does the same for both, and a song looked up ahead is long past it
+        wait = available_at(reply.get("out") or "") - time.time() if reply.get("code") == 0 else 0
+        if 0 < wait < 30:
+            await asyncio.sleep(wait)
+        return reply
 
     async def _run(self, key):
         self.runs += 1
@@ -129,7 +136,7 @@ class Resolver:
             if p.returncode == 0 and out.strip():
                 self.cache[key] = (good_until(out), out)
                 self.failed.discard(key[-1])
-                while len(self.cache) > 12:                # (long JSONs, ~0.7 MB each: keep the newest few)
+                while len(self.cache) > 4:                 # (long JSONs, ~0.7 MB each: this song, the next, a spare)
                     self.cache.pop(min(self.cache, key=lambda k: self.cache[k][0]))
             else:
                 self.failed.add(key[-1])                   # (yt-dlp itself couldn't: no point retrying the stream)
@@ -163,6 +170,12 @@ class Resolver:
         """A stream from this link failed: its next lookup goes to YouTube again."""
         for k in [k for k in self.cache if k[-1] == url]:
             self.cache.pop(k, None)
+
+
+def available_at(out):
+    """When the stream links in yt-dlp's answer start to work (0: now)."""
+    at = [int(x) for x in re.findall(r'"available_at": (\d{9,11})', out)]
+    return max(at) if at else 0
 
 
 def good_until(out):

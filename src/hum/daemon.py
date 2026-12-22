@@ -985,7 +985,7 @@ class Daemon:
     def on_end_file(self, ev):
         if ev.get("event") == "end-file" and ev.get("reason") == "eof" and self.sleep and self.sleep.get("song"):
             self.sleep["due"] = True
-        # YouTube refuses about one stream link in ten (403, at random, whatever solved the challenge): a song that
+        # YouTube now and then refuses a stream link (403: ~1 in 10 in tests, cause not pinned down): a song that
         # failed to open gets a fresh link once, instead of being skipped for one it didn't ask for
         eid = ev.get("playlist_entry_id")
         if ev.get("event") == "end-file" and ev.get("reason") == "error" and ev.get("file_error") \
