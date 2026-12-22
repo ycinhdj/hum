@@ -19,8 +19,20 @@ def ytdlp_path():
     return own if os.access(own, os.X_OK) else (shutil.which("yt-dlp") or "yt-dlp")
 
 
+def _mpv_has(option):
+    """Does this mpv know an option? (Asked once, when the daemon starts it.)"""
+    try:
+        out = subprocess.run(["mpv", "--no-config", "--list-options"], capture_output=True, text=True, timeout=15).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return f"--{option} " in out
+
+
 def mpv_args(sock):
     c = config.load()
+    # mpv 0.40+ opens the desktop's clipboard (Wayland/X11) as it starts, even idle with no video; hum never uses it,
+    # and under a broken compositor (WSLg's weston crashing) mpv hangs there before its socket: so, none
+    quiet = ["--clipboard-backends-clr"] if _mpv_has("clipboard-backends") else []
     return ["mpv", "--idle=yes", "--no-video", "--no-terminal", "--force-window=no",
             f"--input-ipc-server={sock}",
             f"--script-opts-append=ytdl_hook-ytdl_path={ytdlp_path()}",
@@ -30,7 +42,7 @@ def mpv_args(sock):
             f"--volume={saved_volume(c['volume'])}", "--volume-max=130",
             f"--log-file={paths.state('mpv.log')}",
             f"--script={os.path.join(os.path.dirname(__file__), 'assets', 'offline.lua')}",   # saved copies, not streams
-            *c["mpv_args"]]
+            *quiet, *c["mpv_args"]]
 
 
 def saved_volume(default):

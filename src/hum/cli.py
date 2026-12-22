@@ -123,6 +123,13 @@ def main(argv=None):
         raise SystemExit(f"hum: the player said no ({e})")
     except ConnectionError:
         raise SystemExit("hum: the player went away")
+    except Exception as e:                                 # the network (YouTube cut the connection, no internet)
+        import socket
+        import ssl
+        if type(e).__module__.split(".")[0] in ("requests", "urllib3", "http") \
+                or isinstance(e, (TimeoutError, socket.gaierror, ssl.SSLError)) or type(e).__name__ == "URLError":
+            raise SystemExit(f"hum: couldn't reach YouTube ({type(e).__name__}): try again in a moment")
+        raise
 
 
 def _main(argv=None):

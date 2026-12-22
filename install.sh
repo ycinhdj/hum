@@ -94,7 +94,6 @@ main() {
         need=
         have python3 || need="$need python3"
         have mpv || need="$need mpv"
-        have node || have deno || have bun || have qjs || need="$need nodejs"
         if [ -n "$need" ]; then
             die "first install:$need  (e.g. sudo apt install$need python3-venv, or your distro's equivalent)"
         fi
@@ -139,6 +138,14 @@ main() {
     pip() { "$venv/bin/python" -m pip --quiet --disable-pip-version-check "$@"; }
     pip install --upgrade "$tmp/$wheel"
     pip install --upgrade --ignore-installed --no-deps yt-dlp yt-dlp-ejs     # the venv's own, always the newest
+    # yt-dlp solves YouTube's challenges with a JavaScript engine, in a version it supports (node 22+, deno 2.3+,
+    # QuickJS-ng 0.12+); distros often ship an older node (Debian 13: 20, Ubuntu 24.04: 18), and then most songs
+    # fail with 403. None of those here: deno from PyPI, in hum's own folder (yt-dlp looks there first)
+    if ! "$venv/bin/python" -c 'import sys; from hum import yt; sys.exit(not yt.js_supported())' 2>/dev/null; then
+        say "no JavaScript engine yt-dlp supports (node 22+ or deno 2.3+): adding deno to hum's folder"
+        pip install --upgrade "deno>=2.3" \
+            || warn "could not install deno: install node 22+ or deno yourself, or most songs won't play"
+    fi
     ln -sf "$venv/bin/hum" "$bindir/hum"
 
     # ---------------------------------------------------------------- Android companion app

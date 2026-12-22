@@ -51,25 +51,44 @@ def js_runtime():
     """The JavaScript engine yt-dlp solves YouTube's challenges with: config js_runtime, else the first one
     installed in a version yt-dlp supports. (quickjs-ng is ~1 MB against node's ~170 MB, but costs ~4 s and ~3 s
     of CPU more per song.) Looked up once per process."""
-    import shutil
-    import subprocess
     from . import config
     want = config.load().get("js_runtime") or ""
-    if want in dict(_JS):
-        return want
+    return want if want in dict(_JS) else _js_auto()
+
+
+def _js_auto():
+    import subprocess
     if "auto" not in _js_pick:
         found, doubtful = [], []
         for name, exe in _JS:
-            if not shutil.which(exe):
+            path = _js_exe(exe)
+            if not path:
                 continue
             try:
-                out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=10).stdout
+                out = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=10).stdout
             except (OSError, subprocess.TimeoutExpired):
                 out = ""
             ok = _js_ok(name, out)
             (found if ok else doubtful if ok is None else []).append(name)
         _js_pick["auto"] = (found or doubtful or ["node"])[0]
+        _js_pick["supported"] = bool(found)
     return _js_pick["auto"]
+
+
+def _js_exe(exe):
+    """Where an engine is: hum's own environment first (the installer puts deno there when the system has no
+    engine yt-dlp supports; yt-dlp looks there first too), then PATH."""
+    import shutil
+    import sysconfig
+    own = os.path.join(sysconfig.get_path("scripts"), exe)
+    return own if os.access(own, os.X_OK) and not os.path.isdir(own) else shutil.which(exe)
+
+
+def js_supported():
+    """Is an engine installed in a version yt-dlp supports? (Else most songs fail with 403: their stream
+    links need a solved challenge.) For the installer."""
+    _js_auto()
+    return _js_pick.get("supported", False)
 
 
 def ydl(url, end=None, flat=True):
