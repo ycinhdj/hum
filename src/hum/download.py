@@ -251,13 +251,21 @@ def save(vid, meta, chapter=None, cfg=None, progress=None, cancel=None):
         chs = [] if chapter else meta.get("chapters") or info.get("chapters") or []
         ffmpeg_out(cmd, out, tmp, chs, encode)
         tag(out, tags, square_cover(vid, meta.get("thumb")), lyrics)
-        shutil.move(out, dest)
+        publish(out, dest)
     idx = dict(load_index(cfg))                    # (re-read: another download may have finished meanwhile)
     idx[k] = os.path.basename(dest)
     save_index(idx)
     if shutil.which("termux-media-scan"):          # so music apps see it right away
         subprocess.run(["termux-media-scan", dest], capture_output=True, timeout=30)
     return dest
+
+
+def publish(src, dest):
+    """Put a finished file in place: copied next to it first (the cache and the Music folder can be different
+    filesystems, where a move is a copy), then renamed in one step, so a cut-off copy never looks finished."""
+    part = dest + ".part"
+    shutil.move(src, part)
+    os.replace(part, dest)
 
 
 def ffmpeg_out(cmd, out, tmp, chs=(), encode=False):
@@ -319,7 +327,7 @@ def convert(cfg=None, say=print):
                 ffmpeg_out(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", src], out, tmp, chs, encode=True)
                 tag(out, {kk: v for kk in ("title", "artist", "album", "albumartist", "date", "comment", "tracknumber")
                           if (v := t.get(kk))}, cover, t.get("lyrics"))
-                shutil.move(out, dest)
+                publish(out, dest)
             idx = dict(load_index(cfg))                    # (read again: the daemon may have saved songs meanwhile)
             for kk, v in list(idx.items()):
                 if v == name:

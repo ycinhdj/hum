@@ -419,10 +419,12 @@ class HumApp(App):
 
     async def tick(self):
         """4 times a second: redraw what changed (paused and idle: nothing). Lyrics follow the song closely."""
-        if self.time_due or self.st.get("path") and not self.st.get("pause"):
+        cur = self.query_one(ContentSwitcher).current
+        self.ticks = getattr(self, "ticks", 0) + 1         # (the lyrics follow the song 4 times a second; elsewhere
+        playing = self.st.get("path") and not self.st.get("pause")     # the clock shows seconds: 2 reads do)
+        if self.time_due or playing and (cur == "lyrics" or self.ticks % 2 == 0):
             self.time_due = False
             self.on_time(None, await self.c.get("time-pos"))
-        cur = self.query_one(ContentSwitcher).current
         singing = cur == "lyrics" and not self.st.get("pause") and self.st.get("time-pos") is not None
         if "bar" in self.dirty or singing:
             self.query_one(Bar).refresh()

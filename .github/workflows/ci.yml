@@ -65,7 +65,7 @@ jobs:
     name: termux (${{ matrix.arch }})
     needs: dist
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 70                    # 3 tries of 20 minutes at most (a run takes ~6)
+    timeout-minutes: 80                    # no try starts after 55 minutes, and one lasts 20 at most (a run takes ~6)
     strategy:
       fail-fast: false
       matrix:
@@ -91,6 +91,7 @@ jobs:
           # from it at all): a try that hasn't said "the container runs" within 3 minutes is stopped and a
           # fresh one started; one that started has 20 minutes (a run takes ~6)
           for try in 1 2 3 4 5 6; do
+          [ "$SECONDS" -lt 3300 ] || { echo "no time left for another try"; break; }
           rc=0
           log=$(mktemp)
           timeout -k 15 20m docker run --rm --sig-proxy=false --name "hum-$try" --privileged --security-opt seccomp=unconfined \
@@ -122,6 +123,7 @@ jobs:
             sleep 1
           done
           if ! grep -q "== the container runs" "$log" && kill -0 "$pid" 2>/dev/null; then
+            kill "$pid" 2>/dev/null || true             # (still pulling the image: there is no container to remove)
             docker rm -f "hum-$try" >/dev/null 2>&1 || true
             wait "$pid" || true
             echo "try $try: the container froze as it started, starting a fresh one"

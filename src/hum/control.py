@@ -1,7 +1,10 @@
 """What hum's commands need of the daemon: start it, find it, stop it (kept light: no asyncio, no rich,
 so `hum status` and friends start quickly)."""
 import fcntl
+import hashlib
+import hmac
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -42,12 +45,37 @@ COMPANION = "user-data/hum/companion"                     # true while the Andro
 NOTE_ID = os.environ.get("HUM_NOTIFICATION_ID", "hum")    # the Termux:API notification (another id for tests)
 
 
+def on_termux():
+    return "com.termux" in os.environ.get("PREFIX", "")
+
+
+def companion_key():
+    """The secret hum and its Android app share (made once, readable by Termux only). The app gets it when hum
+    starts it; on the socket each side only shows it knows it (an HMAC of the other's nonce), never the key."""
+    f = paths.state("companion.key")
+    try:
+        fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        with open(f) as fh:
+            return fh.read().strip()
+    k = secrets.token_hex(32)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(k)
+    return k
+
+
+def companion_mac(key, who, nonce):
+    """who: "app" (the app's answer to hum's nonce) or "hum" (hum's answer to the app's); "cover": the covers' key."""
+    return hmac.new(key.encode(), f"{who}:{nonce}".encode(), hashlib.sha256).hexdigest()
+
+
 def wake_companion():
-    """Ask Android to start the companion app. It only works while Termux is on screen (Android blocks
-    activity starts from the background), so the daemon retries, and every hum command or TUI start calls this."""
-    if "com.termux" in os.environ.get("PREFIX", "") and shutil.which("am"):
-        subprocess.Popen(["am", "start", "-n", "com.ycinhdj.hum/.Launch"], stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    """Ask Android to start the companion app (and hand it the pairing key). It only works while Termux is on screen
+    (Android blocks activity starts from the background), so the daemon retries, and every hum command or TUI start calls this."""
+    if on_termux() and shutil.which("am"):
+        subprocess.Popen(["am", "start", "-n", "com.ycinhdj.hum/.Launch", "--es", "key", companion_key()],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
 
 
 def running():

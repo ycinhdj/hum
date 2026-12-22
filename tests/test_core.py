@@ -446,3 +446,64 @@ def test_http_helpers_offline(monkeypatch):
     assert yt.sponsor_segments(vid) == [dict(start=10.0, end=20.0, category="music_offtopic")]
     o = yt.oembed(vid)
     assert (o["title"], o["sub"]) == ("A Song", "Band")
+
+
+def test_companion_pairing(tmp_path, monkeypatch):
+    """Port 47811 is open to every app on the phone: only an app that proves it holds the key (HMAC of hum's nonce)
+    is let in, and hum proves itself back; a wrong or missing answer gets no state and no say."""
+    import asyncio as _a
+    import json as _json
+    from hum import control, daemon
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    key = control.companion_key()
+    assert key == control.companion_key() and len(key) == 64            # made once, then kept
+    assert oct(os.stat(tmp_path / "hum" / "companion.key").st_mode & 0o777) == "0o600"
+
+    class W:
+        def __init__(self):
+            self.out, self.closed = [], False
+
+        def write(self, b):
+            self.out.append(_json.loads(b))
+
+        async def drain(self):
+            pass
+
+        def close(self):
+            self.closed = True
+
+    class R:
+        def __init__(self, w, answer):
+            self.w, self.answer = w, answer
+
+        async def readline(self):
+            return (_json.dumps(self.answer(self.w.out[0]["challenge"])) + "\n").encode() if self.answer else b""
+
+    def fresh():
+        d = daemon.Daemon.__new__(daemon.Daemon)
+        d.ckey, d.old_app, d.companions, d.caps = key, [-1e9, -1e9], set(), {}
+        return d
+
+    good = lambda n: dict(cmd="hello", lyrics=True, nonce="abc", mac=control.companion_mac(key, "app", n))
+    bad = lambda n: dict(cmd="hello", nonce="abc", mac=control.companion_mac("0" * 64, "app", n))
+    for answer in (None, bad):
+        d, w = fresh(), W()
+        _a.run(d.companion_conn(R(w, answer), w))
+        assert w.closed and not d.companions and len(w.out) == 1 and "playing" not in w.out[0]
+    d, w = fresh(), W()
+    hello = _a.run(d.pair(R(w, good), w))
+    assert hello["lyrics"] is True
+    assert w.out[1] == dict(auth=control.companion_mac(key, "hum", "abc"))
+    assert w.out[0]["lyric"] == ""                     # an old app reads the challenge as an empty lyric line
+
+
+@pytest.mark.parametrize("name,out,ok", [
+    ("node", "v26.15.1", True), ("node", "v18.19.0", False),
+    ("deno", "deno 2.9.9 (stable, release, aarch64)\nv8 14.1", True), ("deno", "deno 2.1.0", False),
+    ("bun", "1.4.5", False), ("bun", "1.3.2", True),
+    ("quickjs", "QuickJS-ng version 0.18.0", True), ("quickjs", "QuickJS-ng version 0.10.1", False),
+    ("quickjs", "QuickJS version 2025-09-13", True), ("quickjs", "QuickJS version 2024-01-13", False),
+    ("node", "", None),
+])
+def test_js_engine_versions(name, out, ok):
+    assert yt._js_ok(name, out) is ok

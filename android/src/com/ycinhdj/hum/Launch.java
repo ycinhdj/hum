@@ -13,6 +13,8 @@ public class Launch extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        String key = getIntent().getStringExtra("key");    // from hum: what it pairs with this app by
+        if (key != null && key.matches("[0-9a-f]{64}")) Prefs.setKey(this, key);
         startForegroundService(new Intent(this, HumService.class));
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED

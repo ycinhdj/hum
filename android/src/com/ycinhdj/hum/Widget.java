@@ -462,6 +462,9 @@ public class Widget extends AppWidgetProvider {
             v.setTextViewCompoundDrawablesRelative(R.id.q_dl, running ? 0 : R.drawable.w_save_all, 0, 0, 0);
             v.setTextColor(R.id.q_dl, running ? lighten(accent) : 0x99FFFFFF);
             v.setOnClickPendingIntent(R.id.q_dl, cmd(c, "queue-download"));
+            v.setContentDescription(R.id.q_dl, running            // (what a tap does, for TalkBack)
+                    ? "Stop saving: " + b.optInt(0) + " of " + b.optInt(1) + " saved"
+                    : s.has("to_save") ? "Save the " + left + " songs up next" : "Save everything up next");
         }
         return v;
     }

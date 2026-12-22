@@ -13,6 +13,7 @@ import asyncio
 import bisect
 import collections
 import fcntl
+import hmac
 import json
 import os
 import shlex
@@ -22,7 +23,7 @@ import sys
 import threading
 import time
 
-from . import art, chapters, config, download, mpv, paths, yt
+from . import art, chapters, config, control, download, mpv, paths, yt
 
 
 from .control import (COMPANION, NOTE_ID, ensure, mpv_args, quit, running, saved_volume,  # noqa: F401
@@ -70,6 +71,10 @@ class Daemon:
         self.swapping = None                               # the song being reloaded from its saved file
         self.sleep = None                                  # the sleep timer: {"at": monotonic deadline} or {"song": vid}
         self.fading = False                                # the sleep timer's fade: its volumes are not the user's
+        self.old_app = [-1e9, -1e9]                       # an unpaired app: last turned away, last told to update
+        self.ckey = self.cover_key = ""
+        self.speed = 1.0
+        self.wake_gap = 60                                 # seconds between tries to start a missing companion
         self.tick = asyncio.Event()                        # wakes the clock early: play, pause, a new song, a seek
         self.bcast_again = False
         self.saver = None                                  # the queue save on its way
@@ -113,8 +118,8 @@ class Daemon:
         for p in ("chapter-list", "ab-loop-a", "ab-loop-b"):
             await self.c.observe(p, lambda *_: (self.spawn(self.broadcast()), self.spawn(self.notify())))
         await self.c.observe("duration", self.on_duration)
-        self.c.on_event(lambda ev: ev.get("event") == "playback-restart" and (self.tick.set(),
-                                                                              self.spawn(self.broadcast())))
+        self.c.on_event(self.on_restart)
+        await self.c.observe("speed", self.on_speed)
         self.spawn(self.clock())
         self.c.on_event(self.on_message)
         self.c.on_event(self.on_end_file)
@@ -178,6 +183,8 @@ class Daemon:
         self.tick.set()
         if self.paused:
             self.paused_at = time.monotonic()
+            if not was:
+                self.spawn(self.settle())
             self.save_soon()                               # the spot, now (a quit or a crash later keeps it)
         elif was and self.vid and time.monotonic() - self.paused_at >= 30:
             # Android's OpenSL ES output can come back silent after a long pause: reopen it first
@@ -194,9 +201,19 @@ class Daemon:
     def on_idle(self, _, idle):
         if idle:
             self.vid = None
+            if self.sleep and self.sleep.get("due"):       # "the end of this song", and it was the last one
+                self.spawn(self.sleep_at_end())
             self.update_wakelock()
             self.spawn(self.notify())
             self.spawn(self.broadcast())
+
+    async def sleep_at_end(self):
+        """The song the timer waited for ended the queue: done, unless autoplay is about to go on with its radio
+        (then the next song's start pauses it, as usual). Left armed, it would pause whatever is picked later."""
+        if not await self.c.get("user-data/hum/autoplay") and self.sleep and self.sleep.get("due") and not self.vid:
+            self.sleep = None
+            print("hum daemon: sleep timer: the queue ended with the song", flush=True)
+            await self.sleep_changed()
 
     async def load_lyrics(self, vid, meta):
         """The song's timed lyrics, for the widget's line: from its saved file (offline), else as the TUI gets them."""
@@ -287,7 +304,8 @@ class Daemon:
 
     def next_due(self, t):
         """Seconds until the clock should look again (≤ 1 s; sooner for a lyric line or a part to skip)."""
-        due = 1.0
+        sp = self.speed or 1.0
+        due = 1.0 * sp                                     # (in the song's seconds; at 2x they pass twice as fast)
         if self.cfg.get("widget_lyrics", True) and self.lyric_apps():
             ms = (self.lyr.get(self.vid) or ([], []))[0]
             i = bisect.bisect_right(ms, t * 1000 + 300)
@@ -296,7 +314,7 @@ class Daemon:
         for s in (self.skips.get(self.vid) or ()) if self.cfg["sponsorblock"] else ():
             if s["start"] > t:
                 due = min(due, s["start"] - t)
-        return max(0.05, due)
+        return max(0.05, due / sp)
 
     def lyric_now(self, t):
         """The widget's line of the lyrics, at t (sent when it changed)."""
@@ -306,14 +324,37 @@ class Daemon:
                 self.lyr_line = line
                 self.spawn(self.push(dict(lyric=line, vid=self.vid), need="lyrics"))
 
+    def accrue(self, t):
+        """The seconds that played: time-pos moving on by itself (it stands still while paused; a seek is a jump,
+        and resets the count's starting point). Counted in real seconds: at 1.5x speed, 1 s of music is 0.67 s."""
+        p = self.listen
+        if p and p["id"] == self.vid:
+            sp = self.speed or 1.0
+            if p["last"] is not None and 0 < t - p["last"] < 2 * sp + 0.5:
+                p["secs"] += (t - p["last"]) / sp
+            p["last"] = t
+
+    async def settle(self):
+        """Paused: count the part since the clock's last look (up to a second, else lost at every pause)."""
+        t = await self.c.get("time-pos")
+        if t is not None:
+            self.accrue(t)
+
+    def on_restart(self, ev):
+        if ev.get("event") == "playback-restart":          # a seek (or a new file) landed: start counting afresh
+            if self.listen:
+                self.listen["last"] = None
+            self.tick.set()
+            self.spawn(self.broadcast())
+
+    def on_speed(self, _, v):
+        self.speed = float(v or 1.0)
+        self.tick.set()
+
     def on_time(self, t):
         if t is None or not self.vid:
             return
-        p = self.listen                                    # the seconds that played: time-pos moving on by itself
-        if p and p["id"] == self.vid:                      # (it stands still while paused; a seek is a jump)
-            if p["last"] is not None and 0 < t - p["last"] < 2:
-                p["secs"] += t - p["last"]
-            p["last"] = t
+        self.accrue(t)
         self.lyric_now(t)
         if int(t // 15) != self.card_step and not self.companions:   # move the fallback notification's progress
             self.card_step = int(t // 15)
@@ -646,8 +687,10 @@ class Daemon:
 
     async def start_companion(self):
         """Listen for the companion app on localhost and ask Android to start it (a no-op if it isn't installed)."""
-        if not self.cfg["companion"]:
-            return
+        if not self.cfg["companion"] or not control.on_termux() and not os.environ.get("HUM_COMPANION_ANYWHERE"):
+            return                                         # (the app is Android's: elsewhere, no port to open)
+        self.ckey = control.companion_key()
+        self.cover_key = control.companion_mac(self.ckey, "cover", "")[:32]
         try:
             await asyncio.start_server(self.companion_conn, "127.0.0.1", self.cfg["companion_port"])
         except OSError as e:
@@ -665,17 +708,24 @@ class Daemon:
     async def heartbeat(self):
         while True:
             await asyncio.sleep(15)
-            await self.broadcast()
-            # no companion while music plays (its launch was blocked, or it was closed): try again now and then
-            if not self.companions and self.vid and not self.paused and time.monotonic() - self.woke_at >= 60:
+            if self.companions and not self.paused:        # (paused, nothing moves: events carry the changes)
+                await self.broadcast()
+            # no companion while music plays (its launch was blocked, or it was closed): try again, less and less
+            # often (each try is an `am start`), from once a minute up to every 10 minutes
+            if self.companions:
+                self.wake_gap = 60
+            elif self.vid and not self.paused and time.monotonic() - self.woke_at >= self.wake_gap:
                 self.woke_at = time.monotonic()
+                self.wake_gap = min(600, self.wake_gap * 2)
                 wake_companion()
 
     async def cover_conn(self, reader, writer):
         """GET /cover/<vid>: the cached cover (the same one the TUI shows), so the app needn't fetch it from Google."""
         try:
             line = (await asyncio.wait_for(reader.readline(), 5)).decode("latin-1").split()
-            vid = line[1].rsplit("/", 1)[-1] if len(line) > 1 and line[1].startswith("/cover/") else ""
+            where, _, query = (line[1] if len(line) > 1 else "").partition("?")
+            ok = hmac.compare_digest(query, "k=" + self.cover_key)   # (only for the paired app)
+            vid = where.rsplit("/", 1)[-1] if ok and where.startswith("/cover/") else ""
             f = paths.cache("covers", f"{vid}.jpg") if vid.replace("-", "").replace("_", "").isalnum() else ""
             if f and os.path.exists(f):
                 with open(f, "rb") as fh:
@@ -715,7 +765,7 @@ class Daemon:
     async def cover_url(self, vid, thumb):
         """The cover as the companion should fetch it: from our cache on localhost once it is there."""
         f = await asyncio.to_thread(art.fetch, vid, thumb)
-        return f"http://127.0.0.1:{self.cfg['companion_port'] + 1}/cover/{vid}" if f else await asyncio.to_thread(art.best_url, vid, thumb)
+        return f"http://127.0.0.1:{self.cfg['companion_port'] + 1}/cover/{vid}?k={self.cover_key}" if f else await asyncio.to_thread(art.best_url, vid, thumb)
 
     async def state_msg(self):
         vid = self.vid
@@ -768,9 +818,44 @@ class Daemon:
             msg["lyric"] = self.lyr_line or ""             # (the newest line: building the state took a moment)
             await self.push(msg)
 
+    async def pair(self, reader, writer):
+        """The app proves it holds the key (and gets hum's proof back) before it sees or controls anything. Any app
+        on the phone can reach 127.0.0.1: without this, any of them could. Returns its hello, or None."""
+        import secrets
+        nonce = secrets.token_hex(16)
+        first = dict(challenge=nonce, lyric="", vid="")    # (an app from before pairing takes this for a lyric line,
+        if time.monotonic() - self.old_app[0] < 300 and time.monotonic() - self.old_app[1] > 600:
+            first = dict(challenge=nonce, toast="update the hum app: run  hum update  in Termux")   # or: tell it
+            self.old_app[1] = time.monotonic()
+        writer.write((json.dumps(first) + "\n").encode())
+        await writer.drain()
+        try:
+            msg = json.loads(await asyncio.wait_for(reader.readline(), 5))
+        except (ValueError, OSError, asyncio.TimeoutError):
+            msg = None
+        want = control.companion_mac(self.ckey, "app", nonce)
+        if not isinstance(msg, dict) or msg.get("cmd") != "hello" or not hmac.compare_digest(str(msg.get("mac", "")), want):
+            if time.monotonic() - self.old_app[0] > 600:
+                print("hum daemon: a companion without the pairing key: turned away (an old app? hum update)", flush=True)
+            self.old_app[0] = time.monotonic()
+            return None
+        writer.write((json.dumps(dict(auth=control.companion_mac(self.ckey, "hum", str(msg.get("nonce", ""))))) + "\n").encode())
+        await writer.drain()
+        return msg
+
     async def companion_conn(self, reader, writer):
+        try:
+            hello = await self.pair(reader, writer)
+        except Exception:
+            hello = None
+        if hello is None:
+            writer.close()
+            return
         self.companions.add(writer)
-        print("hum daemon: companion connected", flush=True)
+        self.caps[writer] = hello
+        print(f"hum daemon: companion connected ({', '.join(k for k, v in hello.items() if v is True) or 'paired'})", flush=True)
+        if hello.get("lyrics") and self.vid and self.vid not in self.lyr and self.cfg.get("widget_lyrics", True):
+            self.spawn(self.load_lyrics(self.vid, await self.meta(self.vid)))
 
         await self.c.command("set_property", COMPANION, True)
         self.notify_line = "companion"
@@ -1049,9 +1134,10 @@ class Daemon:
                 continue
             try:
                 w.write(line if lyrics or plain is None else plain)
-                await w.drain()
+                await asyncio.wait_for(w.drain(), 5)       # (an app that stopped reading must not hold up the rest)
             except Exception:
                 self.companions.discard(w)
+                w.close()
 
     async def tell(self, text, src, error=False, done=False):
         """The TUI hears every download message (script-message hum-status text level src: done / error end a

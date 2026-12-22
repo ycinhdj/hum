@@ -33,15 +33,43 @@ def ytm():
 _JS = (("node", "node"), ("deno", "deno"), ("bun", "bun"), ("quickjs", "qjs"))   # fastest first (node: JIT)
 
 
+def _js_ok(name, out):
+    """Does yt-dlp support this engine's version (`--version` output)? From yt-dlp's EJS page: node 22+, deno 2.3+,
+    bun 1.2.11 to 1.3.14, QuickJS-ng 0.12+ / QuickJS 2025-04-26+ (older ones take minutes). None: can't tell."""
+    m = re.search(r"(\d{4})-(\d{1,2})-(\d{1,2})", out) if name == "quickjs" and "ng" not in out.lower() else None
+    v = tuple(int(x) for x in (m.groups() if m else re.findall(r"\d+", out)[:3]))
+    if not v:
+        return None
+    return dict(node=v >= (22,), deno=v >= (2, 3), bun=(1, 2, 11) <= v <= (1, 3, 14),
+                quickjs=v >= ((2025, 4, 26) if m else (0, 12)))[name]
+
+
+_js_pick = {}
+
+
 def js_runtime():
     """The JavaScript engine yt-dlp solves YouTube's challenges with: config js_runtime, else the first one
-    installed. (quickjs-ng is ~1 MB against node's ~170 MB, but costs ~4 s and ~3 s of CPU more per song.)"""
+    installed in a version yt-dlp supports. (quickjs-ng is ~1 MB against node's ~170 MB, but costs ~4 s and ~3 s
+    of CPU more per song.) Looked up once per process."""
     import shutil
+    import subprocess
     from . import config
     want = config.load().get("js_runtime") or ""
-    if want:
+    if want in dict(_JS):
         return want
-    return next((name for name, exe in _JS if shutil.which(exe)), "node")
+    if "auto" not in _js_pick:
+        found, doubtful = [], []
+        for name, exe in _JS:
+            if not shutil.which(exe):
+                continue
+            try:
+                out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=10).stdout
+            except (OSError, subprocess.TimeoutExpired):
+                out = ""
+            ok = _js_ok(name, out)
+            (found if ok else doubtful if ok is None else []).append(name)
+        _js_pick["auto"] = (found or doubtful or ["node"])[0]
+    return _js_pick["auto"]
 
 
 def ydl(url, end=None, flat=True):

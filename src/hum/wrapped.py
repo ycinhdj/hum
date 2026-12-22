@@ -188,7 +188,14 @@ def card(s, out, saved=None):
                 p = os.path.join(base, name)
                 if os.path.exists(p):
                     return ImageFont.truetype(p, size)
-        return ImageFont.load_default()
+        for p in ("/System/Library/Fonts/Supplemental/Arial Bold.ttf" if bold else "/System/Library/Fonts/Supplemental/Arial.ttf",
+                  "/Library/Fonts/Arial.ttf"):                # (macOS)
+            if os.path.exists(p):
+                return ImageFont.truetype(p, size)
+        try:
+            return ImageFont.load_default(size=size)        # (Pillow 10.1+: a scalable built-in font)
+        except TypeError:
+            return ImageFont.load_default()
 
     lit = tuple(c + (255 - c) // 3 for c in acc)
 

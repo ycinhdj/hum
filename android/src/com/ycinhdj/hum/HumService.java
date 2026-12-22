@@ -236,12 +236,14 @@ public class HumService extends Service {
         while (running) {
             try (Socket s = new Socket()) {
                 s.connect(new InetSocketAddress("127.0.0.1", PORT), 2000);
+                s.setSoTimeout(10000);                     // (the pairing answers at once; then no timeout)
+                BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
+                if (!pair(s.getOutputStream(), in)) break;     // not hum, or not paired with us: nothing to say
+                s.setSoTimeout(0);
                 out = s.getOutputStream();
-                send("{\"cmd\":\"hello\",\"lyrics\":true}");   // what this app understands (lyric lines)
                 synchronized (pending) {
                     while (!pending.isEmpty()) send(pending.pollFirst());
                 }
-                BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
                 String line;
                 while ((line = in.readLine()) != null) {
                     final JSONObject j = new JSONObject(line);
@@ -266,6 +268,39 @@ public class HumService extends Service {
         }
         out = null;
         main.post(this::stopSelf);
+    }
+
+    /** Any app can listen on 127.0.0.1 while hum is down, and any app can connect to hum: so each side shows it
+     *  holds the key hum handed us (Launch's "key" extra) by an HMAC of the other's nonce. The key never goes out. */
+    boolean pair(OutputStream o, BufferedReader in) throws Exception {
+        String key = Prefs.key(this);
+        String first = in.readLine();
+        if (key.isEmpty() || first == null) return false;
+        String nonce = new JSONObject(first).optString("challenge", "");
+        if (nonce.isEmpty()) return false;
+        byte[] r = new byte[16];
+        new java.security.SecureRandom().nextBytes(r);
+        String mine = hex(r);
+        String hello = new JSONObject().put("cmd", "hello").put("lyrics", true)   // what this app understands
+                .put("nonce", mine).put("mac", mac(key, "app:" + nonce)).toString();
+        o.write((hello + "\n").getBytes(StandardCharsets.UTF_8));
+        o.flush();
+        String reply = in.readLine();
+        if (reply == null) return false;
+        byte[] want = mac(key, "hum:" + mine).getBytes(StandardCharsets.UTF_8);
+        return java.security.MessageDigest.isEqual(want, new JSONObject(reply).optString("auth", "").getBytes(StandardCharsets.UTF_8));
+    }
+
+    static String mac(String key, String msg) throws Exception {
+        javax.crypto.Mac m = javax.crypto.Mac.getInstance("HmacSHA256");
+        m.init(new javax.crypto.spec.SecretKeySpec(key.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        return hex(m.doFinal(msg.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    static String hex(byte[] b) {
+        StringBuilder s = new StringBuilder();
+        for (byte x : b) s.append(String.format("%02x", x));
+        return s.toString();
     }
 
     void send(String msg) {

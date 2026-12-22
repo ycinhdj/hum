@@ -29,6 +29,15 @@ final class Prefs {
         return p(c).getString("list", "chapters");
     }
 
+    /** The key hum shares with this app (handed over by `am start ... --es key`), "" before the first start. */
+    static String key(Context c) {
+        return c.getSharedPreferences("pair", 0).getString("key", "");
+    }
+
+    static void setKey(Context c, String k) {
+        c.getSharedPreferences("pair", 0).edit().putString("key", k).commit();
+    }
+
     static void setList(Context c, String v) {
         p(c).edit().putString("list", v).apply();
     }
