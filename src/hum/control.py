@@ -28,14 +28,15 @@ def _mpv_has(option):
     return f"--{option} " in out
 
 
-def mpv_args(sock):
+def mpv_args(sock, ytdl=None):
+    """ytdl: what mpv runs as yt-dlp (the daemon's look-ahead wrapper), else the real one."""
     c = config.load()
     # mpv 0.40+ opens the desktop's clipboard (Wayland/X11) as it starts, even idle with no video; hum never uses it,
     # and under a broken compositor (WSLg's weston crashing) mpv hangs there before its socket: so, none
     quiet = ["--clipboard-backends-clr"] if _mpv_has("clipboard-backends") else []
     return ["mpv", "--idle=yes", "--no-video", "--no-terminal", "--force-window=no",
             f"--input-ipc-server={sock}",
-            f"--script-opts-append=ytdl_hook-ytdl_path={ytdlp_path()}",
+            f"--script-opts-append=ytdl_hook-ytdl_path={ytdl or ytdlp_path()}",
             "--ytdl-format=bestaudio/best",
             f"--ytdl-raw-options-append=js-runtimes={yt.js_runtime()}",
             "--prefetch-playlist=yes", "--cache=yes", "--demuxer-max-bytes=64MiB",

@@ -77,7 +77,7 @@ One command, on Termux (aarch64, arm, x86_64, i686) and desktop Linux:
 
 - **Termux:** installs `mpv`, `nodejs`, `python-pillow` and `termux-api` with `pkg` when they're missing. It also opens the
   Android installer for the companion app (one tap). Install the Termux:API app from F-Droid too, for the wake lock.
-- **Linux:** needs `mpv` and Python 3.11+ (with `venv`), and `ffmpeg` for downloads. YouTube's challenges need a JavaScript engine yt-dlp supports (node 22+, deno 2.3+, bun 1.2.11–1.3.14, QuickJS-ng 0.12+): when there is none, the installer adds deno to hum's own folder (your distro's node is often older). If one is missing, the installer says what to install.
+- **Linux:** needs `mpv` and Python 3.11+ (with `venv`), and `ffmpeg` for downloads. YouTube's challenges need a JavaScript engine yt-dlp supports (node 22+, deno 2.3+, bun 1.2.11–1.3.14, QuickJS-ng 0.12+): when there is none (your distro's node is often older, and ignored), the installer adds deno to hum's own folder. If one is missing, the installer says what to install.
 - **Either way:** hum goes into its own virtualenv (`~/.local/share/hum`), checked against the release's `SHA256SUMS`.
 
 `hum update` updates hum, yt-dlp and the companion app. Options:

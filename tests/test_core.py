@@ -548,3 +548,64 @@ def test_deleted_songs_stay_deleted(tmp_path, monkeypatch):
 def test_saved_file_link(url, key):
     from hum import download
     assert download.key_of_url(url) == key
+
+
+def test_look_ahead(tmp_path, monkeypatch):
+    """mpv's yt-dlp is a shim that asks the daemon: the daemon runs the real one with the hook's own arguments,
+    once per song (the one looked up ahead is the one mpv then gets), keeps the answer, and forgets a link whose
+    stream failed; with no daemon, the shim runs the real yt-dlp itself."""
+    import asyncio as _a
+    from hum import resolve
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    log = tmp_path / "runs"
+    real = tmp_path / "yt-dlp"
+    real.write_text(f"#!/bin/sh\necho \"$*\" >> '{log}'\necho '{{\"url\": \"'\"$*\"'\"}}'\n")
+    real.chmod(0o700)
+    hook = ["--no-warnings", "-J", "--format", "bestaudio/best", "--no-playlist", "--"]
+    a, b = "https://www.youtube.com/watch?v=aaaaaaaaaaa", "https://www.youtube.com/watch?v=bbbbbbbbbbb"
+    assert resolve.url_of(hook + [a]) == a and resolve.url_of(["--exec", "x", a]) is None
+
+    def shim(args):
+        r = resolve.Resolver(str(real))
+        return subprocess.run([r.wrapper(), *args], capture_output=True, text=True)
+
+    async def scenario():
+        r = resolve.Resolver(str(real))
+        server = await r.serve()
+        assert oct(os.stat(r.sock).st_mode & 0o777) == "0o600"
+        out = await _a.to_thread(shim, hook + [a])                 # mpv asks for song A: one run
+        assert out.returncode == 0 and a in out.stdout
+        await r.ahead(b)                                           # B looked up while A plays
+        out = await _a.to_thread(shim, hook + [b])                 # mpv asks for B: no new run
+        assert out.returncode == 0 and b in out.stdout
+        assert r.ahead(b) is None                                  # (and not looked up twice)
+        r.forget(b)                                                # B's stream failed: its retry runs again
+        await _a.to_thread(shim, hook + [b])
+        out = await _a.to_thread(shim, ["--version"])              # not the hook's question: the real one runs
+        assert out.returncode == 0
+        server.close()
+        await server.wait_closed()                                 # (which takes the socket away too)
+        out = await _a.to_thread(shim, hook + [a])                 # no daemon: the real one runs
+        assert out.returncode == 0 and a in out.stdout
+
+    _a.run(scenario())
+    assert [x.split()[-1] for x in log.read_text().splitlines()] == [a, b, b, "--version", a]
+
+
+def test_retry_only_before_sound(monkeypatch):
+    """A song whose stream fails to open gets one more try; one that dropped after it started doesn't (it would
+    start again from 0:00), and neither does one already retried."""
+    from hum import daemon
+    d = daemon.Daemon.__new__(daemon.Daemon)
+    d.retried, d.loading, tried = set(), [None, None], []
+    d.sleep = None
+    d.spawn = lambda coro: (tried.append(1), coro.close())
+    bad = dict(event="end-file", reason="error", file_error="loading failed", playlist_entry_id=7)
+    d.on_restart(dict(event="start-file", playlist_entry_id=7))
+    d.on_end_file(bad)
+    d.on_end_file(bad)                                             # (only once)
+    assert tried == [1]
+    d.on_restart(dict(event="start-file", playlist_entry_id=8))
+    d.loading[1] = True                                            # it made a sound, then dropped
+    d.on_end_file(dict(bad, playlist_entry_id=8))
+    assert tried == [1]

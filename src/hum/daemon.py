@@ -23,7 +23,7 @@ import sys
 import threading
 import time
 
-from . import art, chapters, config, control, download, mpv, paths, yt
+from . import art, chapters, config, control, download, mpv, paths, resolve, yt
 
 
 from .control import (COMPANION, NOTE_ID, ensure, mpv_args, quit, running, saved_volume,  # noqa: F401
@@ -74,6 +74,10 @@ class Daemon:
         self.old_app = [-1e9, -1e9]                       # an unpaired app: last turned away, last told to update
         self.ckey = self.cover_key = ""
         self.speed = 1.0
+        self.retried = set()
+        self.loading = [None, None]                        # [the playlist entry loading, has it made a sound]
+        self.resolver = None
+        self.ahead_timer = None                               # playlist entries given a second try after an error
         self.wake_gap = 60                                 # seconds between tries to start a missing companion
         self.tick = asyncio.Event()                        # wakes the clock early: play, pause, a new song, a seek
         self.bcast_again = False
@@ -91,7 +95,14 @@ class Daemon:
             os.unlink(sock)
         except FileNotFoundError:
             pass
-        proc = await asyncio.create_subprocess_exec(*mpv_args(sock), stdin=subprocess.DEVNULL,
+        self.resolver = resolve.Resolver(control.ytdlp_path())
+        try:
+            self.ytdl_server = await self.resolver.serve()
+            ytdl = self.resolver.wrapper()
+        except OSError as e:                               # (no look-ahead: mpv runs yt-dlp itself, as before)
+            print(f"hum daemon: no look-ahead ({e})", flush=True)
+            self.resolver, ytdl = None, None
+        proc = await asyncio.create_subprocess_exec(*mpv_args(sock, ytdl), stdin=subprocess.DEVNULL,
                                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if not await asyncio.to_thread(mpv.wait_socket, sock, 15):
             proc.kill()
@@ -108,7 +119,7 @@ class Daemon:
         await self.c.observe("pause", self.on_pause)
         await self.c.observe("idle-active", self.on_idle)
         await self.c.observe("volume", self.on_volume)
-        await self.c.observe("playlist", lambda *_: (self.save_soon(), self.spawn(self.broadcast())))
+        await self.c.observe("playlist", lambda *_: (self.save_soon(), self.spawn(self.broadcast()), self.look_ahead()))
         await self.c.observe("playlist-pos", lambda *_: (self.save_soon(), self.spawn(self.broadcast())))
         await self.c.observe("playlist-pos", lambda *_: self.spawn(self.check_autoplay()))
         await self.c.observe("playlist-count", lambda *_: self.spawn(self.check_autoplay()))
@@ -141,10 +152,11 @@ class Daemon:
             self.set_wakelock(False, wait=True)
         except subprocess.TimeoutExpired:
             pass
-        try:
-            os.unlink(paths.socket())
-        except FileNotFoundError:
-            pass
+        for f in (paths.socket(), paths.state("ytdl.sock")):
+            try:
+                os.unlink(f)
+            except FileNotFoundError:
+                pass
 
     def spawn(self, coro):
         t = asyncio.ensure_future(coro)
@@ -362,7 +374,13 @@ class Daemon:
             self.accrue(t)
 
     def on_restart(self, ev):
+        if ev.get("event") == "start-file":
+            self.loading = [ev.get("playlist_entry_id"), False]
         if ev.get("event") == "playback-restart":          # a seek (or a new file) landed: start counting afresh
+            if self.loading[1] is not True:                # this song's sound has started: look up the next one
+                # (also the song restored at start, loaded before this handler was listening)
+                self.loading[1] = True
+                self.look_ahead()
             if self.listen:
                 self.listen["last"] = None
             self.tick.set()
@@ -965,6 +983,48 @@ class Daemon:
     def on_end_file(self, ev):
         if ev.get("event") == "end-file" and ev.get("reason") == "eof" and self.sleep and self.sleep.get("song"):
             self.sleep["due"] = True
+        # YouTube refuses about one stream link in ten (403, at random, whatever solved the challenge): a song that
+        # failed to open gets a fresh link once, instead of being skipped for one it didn't ask for
+        eid = ev.get("playlist_entry_id")
+        if ev.get("event") == "end-file" and ev.get("reason") == "error" and ev.get("file_error") \
+                and eid is not None and eid not in self.retried and self.loading == [eid, False]:
+            # (only a song that never made a sound: one that dropped mid-way would start again from 0:00)
+            if len(self.retried) > 500:
+                self.retried.clear()
+            self.retried.add(eid)
+            self.spawn(self.retry_entry(eid, ev.get("file_error")))
+
+    def look_ahead(self):
+        """Soon after a song starts (or the queue changes), look the next song's stream up, so it starts at once."""
+        if not self.resolver:
+            return
+        if self.ahead_timer:
+            self.ahead_timer.cancel()
+        self.ahead_timer = asyncio.get_running_loop().call_later(4, lambda: self.spawn(self._look_ahead()))
+
+    async def _look_ahead(self):
+        if self.loading[1] is not True or await self.c.get("pause") or await self.c.get("idle-active"):
+            return                                         # (only while a song plays: nothing for a paused player)
+        if await self.c.get("loop-file") not in (False, "no", None):
+            return
+        pl = await self.c.get("playlist") or []
+        pos = await self.c.get("playlist-pos")
+        if pos is None or not 0 <= pos + 1 < len(pl):
+            return
+        url = pl[pos + 1].get("filename") or ""
+        saved = await self.c.get("user-data/hum/offline") or {}
+        if yt.vid_of(url) in saved:                        # (it plays from its file: nothing to look up)
+            return
+        self.resolver.ahead(url)
+
+    async def retry_entry(self, eid, why):
+        pl = await self.c.get("playlist") or []
+        i = next((k for k, e in enumerate(pl) if e.get("id") == eid), None)
+        if i is not None:
+            print(f"hum daemon: a song failed to open ({why}): trying it once more", flush=True)
+            if self.resolver:
+                self.resolver.forget(pl[i].get("filename"))     # (its link failed: ask YouTube for a new one)
+            await self.c.command("playlist-play-index", i)
 
     def on_message(self, ev):
         """`script-message hum-download song|chapter [i]` from the TUI or the CLI."""
