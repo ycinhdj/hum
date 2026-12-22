@@ -102,6 +102,7 @@ class Daemon:
         await self.publish_offline()
         await self.set_even(self.even_saved(), keep=False)
         await self.restore()
+        self.spawn(self.auto_save_pending())
         await self.c.command("set_property", "user-data/hum/ready", True)
         await self.c.observe("path", self.on_path)
         await self.c.observe("pause", self.on_pause)
@@ -239,15 +240,35 @@ class Daemon:
         """How long the last play really played (paused and skipped-over time left out), for hum wrapped:
         a line {"end": vid, "t": the play's start, "secs": n} after its history line."""
         p, self.listen = self.listen, None
-        if not p or p["secs"] < 1:
-            return
+        if not p:
+            return                                         # (under a second is written too: 0 s, not a guess)
         try:
             with open(paths.state("history.jsonl"), "a") as f:
                 f.write(json.dumps(dict(end=p["id"], t=p["t"], secs=int(p["secs"]))) + "\n")
         except OSError:
             return
-        if self.cfg.get("auto_save") and p["secs"] >= 5 and not self.closing:
-            self.spawn(self.auto_save(p))
+        if self.cfg.get("auto_save") and p["secs"] >= 5:
+            if not self.closing:
+                self.spawn(self.auto_save(p))
+            else:                                          # the player is going: look at this play next time
+                try:
+                    with open(paths.state("auto_save_pending.jsonl"), "a") as f:
+                        f.write(json.dumps(p) + "\n")
+                except OSError:
+                    pass
+
+    async def auto_save_pending(self):
+        """The plays that ended as the player quit (their auto-save never ran): now."""
+        f = paths.state("auto_save_pending.jsonl")
+        try:
+            with open(f) as fh:
+                ps = [json.loads(x) for x in fh if x.strip()]
+            os.remove(f)
+        except (OSError, ValueError):
+            return
+        if self.cfg.get("auto_save"):
+            for p in ps:
+                await self.auto_save(p)
 
     async def auto_save(self, p):
         """A song played auto_save times (30 s or more, as hum wrapped counts a play) is saved for offline.
@@ -266,7 +287,7 @@ class Daemon:
                 self.times[p["id"]] += 1
         vid = p["id"]
         if self.times[vid] < int(self.cfg.get("auto_save") or 0) or (vid, -1) in self.dl_busy \
-                or vid in download.have(self.cfg):
+                or vid in download.have(self.cfg) or vid in await asyncio.to_thread(download.unsaved):
             return
         dur = p.get("dur") or (await self.meta(vid)).get("duration") or 0
         if not dur or dur >= wrapped.MIX:                  # a long mix, or a length nobody knows: not by itself
@@ -465,7 +486,7 @@ class Daemon:
                     break
         else:
             with open(paths.state("history.jsonl"), "a") as f:
-                f.write(json.dumps(dict(id=vid, t=start, **meta), ensure_ascii=False) + "\n")
+                f.write(json.dumps(dict(id=vid, t=start, **meta, m=1), ensure_ascii=False) + "\n")   # m: measured
         if vid == self.vid:
             self.flush_listen()
             self.listen = dict(id=vid, t=start, secs=0.0, last=None, dur=meta.get("duration") or 0)
@@ -1034,6 +1055,8 @@ class Daemon:
             self.dl_cancel[key].set()
             return await self.tell(f"cancelling {name}…", src, done=True)
         self.dl_busy.add(key)
+        if src != "auto" and not chapter:                  # saved by hand: auto-save may keep it again
+            await asyncio.to_thread(download.mark_unsaved, vid, False)
         cancel = self.dl_cancel[key] = threading.Event()
         if not quiet:
             await self.tell(f"downloading {name}…", src)

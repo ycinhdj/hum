@@ -420,7 +420,10 @@ public class HumService extends Service {
         double dur = j.optDouble("duration", 0);
         if (dur <= 0) dur = chs.optJSONObject(chs.length() - 1).optDouble("end", 1);
         android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-        float barPx = dm.widthPixels - 88 * dm.density;    // the notification's content width, a little under
+        // the notification's content width, a little under: the screen's short side (in landscape the shade is no
+        // wider than in portrait), and no more than a tablet's shade
+        float barPx = Math.min(Math.min(dm.widthPixels, dm.heightPixels), 600 * dm.density) - 88 * dm.density;
+        boolean sized = chapterLevel == 0 && Build.VERSION.SDK_INT >= 31;   // can segments get their own width?
         RemoteViews small = new RemoteViews(getPackageName(), R.layout.n_chapters);
         RemoteViews big = new RemoteViews(getPackageName(), R.layout.n_chapters_big);
         String name = cur >= 0 && cur < chs.length() ? chs.optJSONObject(cur).optString("title") : "";
@@ -430,7 +433,8 @@ public class HumService extends Service {
         for (RemoteViews v : new RemoteViews[]{small, big}) {
             v.setTextViewText(R.id.ch_name, (lm.equals("chapter") ? "⟲ " : "") + head);
             // at most 60 segments (thinner ones can't be tapped): a longer mix shows the 60 around the chapter playing
-            int n = Math.min(chs.length(), 60);
+            // (fixed 10 dp segments, where widths can't be set: only as many as fit, or the bar runs off the edge)
+            int n = Math.min(chs.length(), sized ? 60 : Math.max(1, (int) (barPx / (10 * dm.density))));
             int from = Math.max(0, Math.min(cur - n / 2, chs.length() - n));
             double[] len = new double[n];
             for (int k = 0; k < n; k++) {
@@ -442,7 +446,7 @@ public class HumService extends Service {
                 boolean last = k == from + n - 1;
                 RemoteViews seg = new RemoteViews(getPackageName(), last ? R.layout.n_seg_last : R.layout.n_seg);
                 if (chapterLevel >= 2) break;
-                if (!last && chapterLevel == 0 && Build.VERSION.SDK_INT >= 31) {
+                if (!last && sized) {
                     seg.setViewLayoutWidth(R.id.seg, px[k - from], android.util.TypedValue.COMPLEX_UNIT_PX);
                 }
                 int col = k < cur ? (accent & 0xFFFFFF) | 0x80000000 : k == cur ? accent : 0x50888888;

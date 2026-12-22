@@ -288,6 +288,16 @@ def test_wrapped_measured(tmp_path):
     h.write_text("\n".join(_json.dumps(r) for r in rows) + "\n")
     s = wrapped.summary(2026, str(h))
     assert s["secs"] == 90 and s["plays"] == 2
+    # measured plays (m) are never guessed from the clock: one still going (no end line) and one under a second
+    # (0 s) don't count, however long until the next song; an old line without m still gets its estimate
+    rows += [dict(id="CCCCCCCCCCC", t=t0 + 7200, title="C", sub="Z", duration=300, m=1),
+             dict(id="DDDDDDDDDDD", t=t0 + 9000, title="D", sub="Z", duration=300, m=1),
+             dict(end="DDDDDDDDDDD", t=t0 + 9000, secs=0),
+             dict(id="EEEEEEEEEEE", t=t0 + 12000, title="E", sub="Z", duration=120),
+             dict(id="FFFFFFFFFFF", t=t0 + 13000, title="F", sub="Z", duration=100, m=1)]
+    h.write_text("\n".join(_json.dumps(r) for r in rows) + "\n")
+    ps = wrapped.plays(2026, str(h))
+    assert [q["id"][0] for q in ps] == ["A", "B", "E"] and ps[-1]["secs"] == 120
 
 
 def test_tail_and_atomic_json(tmp_path):
@@ -507,3 +517,34 @@ def test_companion_pairing(tmp_path, monkeypatch):
 ])
 def test_js_engine_versions(name, out, ok):
     assert yt._js_ok(name, out) is ok
+
+
+def test_deleted_songs_stay_deleted(tmp_path, monkeypatch):
+    """A song you delete goes on the unsaved list (auto-save leaves it be); a chapter doesn't; saving by hand clears it."""
+    from hum import download
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    music = tmp_path / "music"
+    music.mkdir()
+    cfg = dict(download_dir=str(music))
+    (music / "A - Song.m4a").write_bytes(b"x")
+    (music / "A - Mix [1].m4a").write_bytes(b"x")
+    download.save_index({"AAAAAAAAAAA": "A - Song.m4a", "BBBBBBBBBBB@60": "A - Mix [1].m4a"})
+    download.delete("AAAAAAAAAAA", cfg)
+    download.delete("BBBBBBBBBBB@60", cfg)
+    assert download.unsaved() == {"AAAAAAAAAAA"} and not list(music.iterdir())
+    download.mark_unsaved("AAAAAAAAAAA", False)
+    assert download.unsaved() == set()
+
+
+@pytest.mark.parametrize("url,key", [
+    ("https://www.youtube.com/watch?v=u7K72X4eo_s", "u7K72X4eo_s"),
+    ("https://www.youtube.com/watch?v=u7K72X4eo_s&t=125", "u7K72X4eo_s@125"),
+    ("https://youtu.be/u7K72X4eo_s", "u7K72X4eo_s"),
+    ("https://www.youtube.com/watch?list=PL1&v=u7K72X4eo_s", "u7K72X4eo_s"),
+    ("https://example.com/x?v=u7K72X4eo_s", None),           # not YouTube
+    ("https://www.youtube.com/watch?v=u7K72X4eo_sXX", None),   # not an exact id
+    ("recorded at home", None),
+])
+def test_saved_file_link(url, key):
+    from hum import download
+    assert download.key_of_url(url) == key

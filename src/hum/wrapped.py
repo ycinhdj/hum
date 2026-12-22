@@ -46,6 +46,8 @@ def plays(year=None, path=None, month=None):
             secs = min(secs, 600)
         if (r["id"], r["t"]) in heard:                   # measured: the seconds that played
             secs = heard[(r["id"], r["t"])]
+        elif r.get("m"):                                 # measured, but not over yet (or the player stopped
+            continue                                     # first): no guess from the clock, which counts pauses
         if secs < MIN_PLAY:
             continue
         when = dt.datetime.fromtimestamp(r["t"])

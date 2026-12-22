@@ -351,7 +351,8 @@ def key(vid, chapter=None):
 
 def key_of_url(url):
     """The key back from the link hum writes in the comment tag (…watch?v=ID, &t=START for a chapter)."""
-    m = re.search(r"[?&]v=([A-Za-z0-9_-]{11})(?:&t=(\d+))?", url or "")
+    m = re.search(r"(?:youtube\.com/watch\?(?:[^ ]*&)?v=|youtu\.be/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])(?:[^ ]*?[?&]t=(\d+))?",
+                  url or "")
     return (f"{m.group(1)}@{m.group(2)}" if m.group(2) else m.group(1)) if m else None
 
 
@@ -371,7 +372,7 @@ def load_index(cfg=None):
     d = target_dir(cfg)
     try:
         import mutagen
-        for f in sorted(os.listdir(d)):
+        for f in sorted(os.listdir(d), key=lambda n: (len(n), n)):   # (a copy, "Song (1).m4a", loses to "Song.m4a")
             try:
                 m = mutagen.File(os.path.join(d, f))
                 tags = m.tags if m is not None else None
@@ -455,7 +456,7 @@ def offline(cfg=None):
     """{video id: path} of whole videos saved here, for mpv to play instead of the stream."""
     d = target_dir(cfg)
     names = present(cfg)
-    return {k: os.path.join(d, f) for k, f in index(cfg).items() if "@" not in k and f in names}
+    return {k: os.path.join(d, f) for k, f in index(cfg).items() if "@" not in k and f in names and os.sep not in f}
 
 
 _tags = {}
@@ -529,10 +530,27 @@ def library(cfg=None):
     return out
 
 
+def unsaved():
+    """The songs you deleted: auto-save leaves them be (a ⤓ by hand takes one off the list)."""
+    try:
+        with open(paths.state("unsaved.json")) as fh:
+            return set(json.load(fh))
+    except (OSError, ValueError):
+        return set()
+
+
+def mark_unsaved(vid, on=True):
+    s = unsaved()
+    if (vid in s) != on:
+        paths.write_json(paths.state("unsaved.json"), sorted(s | {vid} if on else s - {vid}))
+
+
 def delete(key, cfg=None):
-    """Remove a saved file and its entry (its ⤓ comes back, and it streams again)."""
+    """Remove a saved file and its entry (its ⤓ comes back, and it streams again; auto-save won't bring it back)."""
     idx = dict(load_index(cfg))
     f = idx.pop(key, None)
+    if f and "@" not in key:
+        mark_unsaved(key)
     if f:
         try:
             os.remove(os.path.join(target_dir(cfg), f))
