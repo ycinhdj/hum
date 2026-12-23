@@ -22,6 +22,13 @@
             android:noHistory="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <!-- `hum login`: Google's sign-in page, then YouTube Music; its cookies go to the hum daemon -->
+        <activity
+            android:name=".Login"
+            android:exported="false"
+            android:label="hum: sign in"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+
         <service
             android:name=".HumService"
             android:exported="false"

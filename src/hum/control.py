@@ -84,13 +84,16 @@ def companion_mac(key, who, nonce):
     return hmac.new(key.encode(), f"{who}:{nonce}".encode(), hashlib.sha256).hexdigest()
 
 
-def wake_companion():
+def wake_companion(extra=()):
     """Ask Android to start the companion app (and hand it the pairing key). It only works while Termux is on screen
-    (Android blocks activity starts from the background), so the daemon retries, and every hum command or TUI start calls this."""
+    (Android blocks activity starts from the background), so the daemon retries, and every hum command or TUI start calls this.
+    extra: more intent extras (e.g. --es login start: open the app's sign-in page). True if `am` was there to ask."""
     if on_termux() and shutil.which("am"):
-        subprocess.Popen(["am", "start", "-n", "com.ycinhdj.hum/.Launch", "--es", "key", companion_key()],
+        subprocess.Popen(["am", "start", "-n", "com.ycinhdj.hum/.Launch", "--es", "key", companion_key(), *extra],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)
+        return True
+    return False
 
 
 def running():

@@ -300,6 +300,7 @@ class HumApp(App):
         Binding("m", "most_replayed", "most replayed", show=False),
         Binding("z", "sleep", "sleep timer", show=False),
         Binding("V", "even", "even volume", show=False),
+        Binding("l", "like", "like", show=False),
         Binding("q", "quit", "quit"),
         Binding("Q", "quit_all", "stop & quit", show=False),
     ]
@@ -639,6 +640,25 @@ class HumApp(App):
         self.view = yt.view("home", "tab: switch view", [dict(title="recently played", items=items)]) if items else \
             yt.view("home", "type to search YouTube Music · ctrl+t for YouTube · paste any YouTube link", [])
         self.fill_browse()
+        from . import account
+        if account.signed_in():
+            self.load_account_home(self.view)
+
+    @work(exclusive=True, group="account-home")
+    async def load_account_home(self, home):
+        """Signed in: your library and the home feed made for you, under what you played lately."""
+        try:
+            mine = await asyncio.to_thread(yt.my_home)
+        except Exception as e:
+            self.notify(f"YouTube Music account: {e}", severity="warning", timeout=4)
+            return
+        if self.view is not home or self.stack:            # (you went somewhere meanwhile: leave it be)
+            return
+        recent = [s for s in home["sections"] if s["items"]][:1]
+        for s in recent:
+            s["items"] = s["items"][:8]
+        self.view = yt.view(mine["title"], "tab: switch view · l: like the song playing", recent + mine["sections"], playable=[])
+        self.fill_browse(self.query_one("#results", OptionList).highlighted)
 
     def recent(self, n):
         seen, out = set(), []
@@ -931,6 +951,22 @@ class HumApp(App):
 
     def action_prev(self):
         self.cmd("script-message", "hum-skip", "prev")
+
+    @work(group="like")
+    async def action_like(self):
+        """l: like the song playing on YouTube Music (signed in)."""
+        from . import account
+        if not account.signed_in():
+            self.notify("sign in first: hum login", timeout=3)
+            return
+        vid = yt.vid_of(await self.c.get("path") or "")
+        if not vid:
+            return
+        try:
+            await asyncio.to_thread(yt.rate, vid, "like")
+            self.notify("♥ liked on YouTube Music", timeout=2)
+        except Exception as e:
+            self.notify(f"could not like it: {e}", severity="error", timeout=4)
 
     def action_even(self):
         """V: even volume on / off (loud and quiet songs levelled to a similar loudness)."""

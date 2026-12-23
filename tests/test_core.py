@@ -667,3 +667,29 @@ def test_skipped_lookup_stops(tmp_path, monkeypatch):
         assert not alive("pid-b")
 
     _a.run(scenario())
+
+
+def test_account_cookies(tmp_path, monkeypatch):
+    """Signing in takes a YouTube session's cookies from whatever was pasted (headers, cURL, cookies.txt, the bare
+    header) and keeps them owner-only; without the signing cookie there is no sign-in."""
+    from hum import account
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    want = "SID=s1; __Secure-3PAPISID=abc/def"
+    headers = "GET /browse HTTP/2\nHost: music.youtube.com\nX-Goog-AuthUser: 1\nCookie: SID=s1; __Secure-3PAPISID=abc/def\n"
+    curl = "curl 'https://music.youtube.com/youtubei/v1/browse' -H 'x-goog-authuser: 0' -H 'cookie: SID=s1; __Secure-3PAPISID=abc/def'"
+    jar = "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\ts1\n" \
+          "#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t0\t__Secure-3PAPISID\tabc/def\n.google.com\tTRUE\t/\tTRUE\t0\tNID\tx\n"
+    assert account.from_text(headers) == (want, "1")
+    assert account.from_text(curl) == (want, "0")
+    assert account.from_text(jar) == (want, "0")
+    assert account.from_text(want) == (want, "0")
+    assert account.from_text("SID=s1; HSID=x") is None and account.from_text("") is None
+    monkeypatch.setattr(account, "who", lambda c, u="0": ("Someone", "@someone"))
+    a = account.sign_in(want, "0", "paste")
+    assert a["name"] == "Someone" and account.load()["cookie"] == want
+    assert oct(os.stat(account.path()).st_mode & 0o777) == "0o600"
+    h = account.headers(want)
+    from ytmusicapi.auth.auth_parse import determine_auth_type
+    from ytmusicapi.auth.types import AuthType
+    assert determine_auth_type(h) == AuthType.BROWSER            # ytmusicapi signs these itself
+    assert account.logout() and not account.signed_in() and not account.logout()

@@ -936,6 +936,9 @@ class Daemon:
         if cmd == "ao-reload":                             # the companion saw Android's audio devices change
             await self.reload_audio(msg.get("why") or "audio devices changed")
             return
+        if cmd == "account":                               # the app's sign-in page: its YouTube cookies (paired app only)
+            self.spawn(self.account_from_app(msg))
+            return
         if cmd == "play":
             await self.c.command("set_property", "pause", False)
         elif cmd == "pause":
@@ -1046,6 +1049,10 @@ class Daemon:
             self.spawn(self.set_sleep(arg or "cycle"))
         elif name == "hum-even":                           # V in the TUI, hum even on|off|toggle
             self.spawn(self.set_even(not self.even if arg in (None, "toggle") else arg == "on", tell=True))
+        elif name == "hum-logout":                         # hum logout: the app forgets its sign-in page's cookies too
+            self.spawn(self.push(dict(login="forget"), need="login"))
+        elif name == "hum-renew-login":                    # YouTube stopped taking the account's cookies: the app looks
+            self.spawn(self.renew_login())                 # again, in the background
         elif name == "hum-quit":                           # hum quit, Q in the TUI: keep the spot, then stop
             self.spawn(self.quit())
         elif name == "hum-saved":                          # saved by something else: offline knows it now
@@ -1229,6 +1236,32 @@ class Daemon:
             except Exception:
                 self.companions.discard(w)
                 w.close()
+
+    async def account_from_app(self, msg):
+        """Cookies from the app's sign-in page (or its silent renewal): checked with YouTube Music, then kept.
+        Never logged; the app hears the account's name, or why not."""
+        from . import account
+        cookie, renew = msg.get("cookie"), msg.get("renew")
+        if not isinstance(cookie, str) or not cookie:
+            return
+        try:
+            a = await asyncio.to_thread(account.sign_in, cookie, str(msg.get("authuser") or "0"), "app")
+        except Exception as e:
+            print(f"hum daemon: the app's sign-in didn't work ({type(e).__name__})", flush=True)
+            await self.push(dict(login="failed", toast="hum: YouTube Music didn't take that sign-in"))
+            return
+        print("hum daemon: signed in to YouTube Music" + (" again" if renew else ""), flush=True)
+        await self.push(dict(login="ok", **({} if renew else dict(toast=f"hum: signed in as {a.get('name')}"))))
+        try:
+            await self.c.command("script-message", "hum-account", "ok")
+        except Exception:
+            pass
+
+    async def renew_login(self):
+        if any(self.caps.get(w, {}).get("login") for w in self.companions):
+            await self.push(dict(login="renew"), need="login")
+        else:                                              # (no app connected that can: try to start it)
+            await asyncio.to_thread(wake_companion, ("--es", "login", "renew"))
 
     async def tell(self, text, src, error=False, done=False):
         """The TUI hears every download message (script-message hum-status text level src: done / error end a

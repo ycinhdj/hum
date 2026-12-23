@@ -30,6 +30,11 @@ hum chapter N|next|prev   play chapter N (from 1), or the next / previous one
 hum loop [off|chapter|track]   repeat this chapter or the track; no argument = cycle
 hum download [chapter [N]]     save the song (or this chapter, or chapter N) to Music/hum
 hum download queue             save every song up next (again: stop)
+hum login [BROWSER|paste|FILE]   sign in to YouTube Music: on the phone, the hum app's sign-in page; on a
+                          computer, your browser's session (or paste request headers / cookies.txt)
+hum logout | account      sign out (deletes the cookies) · who you are signed in as
+hum liked | playlists | home   your liked songs (hum play liked), your playlists, your home feed
+hum like | dislike | unlike [URL]   rate this song (or that one) on YouTube Music
 hum status [--json]       what is playing
 hum queue                 the queue
 hum fix-audio             reopen the audio output (if Android went silent)
@@ -41,7 +46,15 @@ INSTALLER = "https://raw.githubusercontent.com/ycinhdj/hum/main/install.sh"
 
 
 def _items(arg):
-    """QUERY or URL -> list of video items."""
+    """QUERY or URL -> list of video items (`liked`: your liked songs, when signed in)."""
+    if arg.strip().lower() in ("liked", "likes"):
+        from . import account
+        if account.signed_in():
+            v = yt.liked()
+            songs = v["sections"][0]["items"] if v["sections"] else []
+            if not songs:
+                raise SystemExit("hum: no liked songs yet")
+            return songs
     if yt.is_link(arg):
         kind, v = yt.resolve(arg)
         return [v] if kind == "video" else [i for s in v["sections"] for i in s["items"] if i["type"] == "video"]
@@ -53,6 +66,103 @@ def _items(arg):
     if not songs:
         raise SystemExit(f"hum: nothing found for {arg!r}")
     return songs[:1]
+
+
+def _account(cmd, arg):
+    """hum login [BROWSER|paste|FILE] · logout · account · liked · playlists · home (no player needed)."""
+    from . import account
+    if cmd == "logout":
+        gone = account.logout()
+        if control.running():                              # (the hum app forgets its sign-in too)
+            try:
+                mpv.Client(timeout=3).command("script-message", "hum-logout")
+            except Exception:
+                pass
+        print("signed out (the cookies are deleted)" if gone else "hum: not signed in")
+        return
+    if cmd == "account":
+        a = account.load()
+        if not a:
+            print("not signed in: run  hum login")
+            return
+        try:
+            name, handle = account.call(lambda m: (lambda i: (i.get("accountName"), i.get("channelHandle")))(m.get_account_info()))
+            ok = ""
+        except Exception as e:
+            name, handle, ok = a.get("name"), a.get("handle"), f"  (YouTube didn't take the cookies just now: {type(e).__name__})"
+        src = {"app": "the hum app"}.get(a.get("source"), (a.get("source") or "").replace("browser:", "") or "?")
+        print(f"signed in as {name}{f' ({handle})' if handle else ''}, from {src}{ok}")
+        return
+    if cmd == "login":
+        return _login(arg)
+    if not account.signed_in():
+        raise SystemExit("hum: not signed in: run  hum login")
+    if cmd == "liked":
+        v = yt.liked()
+        items = v["sections"][0]["items"] if v["sections"] else []
+        for i in items:
+            print(f"{i['title']} — {i.get('sub') or ''}")
+        print(f"\n{len(items)} liked songs · play them: hum play liked")
+    elif cmd == "playlists":
+        v = yt.my_home()
+        for i in v["sections"][0]["items"]:
+            print(f"{i['title']}  ({i.get('sub') or 'playlist'})  hum play https://music.youtube.com/playlist?list={i['id']}")
+    elif cmd == "home":
+        for s in yt.my_home()["sections"][1:]:
+            print(f"\n{s['title'].upper()}")
+            for i in s["items"][:8]:
+                print(f"  {i['title']} — {i.get('sub') or i['type']}")
+
+
+def _login(arg):
+    import subprocess
+    import time
+    from . import account
+    a = None
+    if arg in ("paste", "-") or (arg == "" and not sys.stdin.isatty()):
+        text = sys.stdin.read() if not sys.stdin.isatty() or arg == "-" else ""
+        if not text and shutil.which("termux-clipboard-get"):
+            text = subprocess.run(["termux-clipboard-get"], capture_output=True, text=True, timeout=10).stdout
+            src = "the clipboard"
+        else:
+            src = "what you pasted"
+        if not text:
+            print("paste the request headers (or the Cookie header, a cURL command, cookies.txt), then Ctrl-D:")
+            text = sys.stdin.read()
+        got = account.from_text(text)
+        if not got:
+            raise SystemExit(f"hum: no signed-in YouTube cookie in {src} (it needs {account.NEED})")
+        a = account.sign_in(*got, source="paste")
+    elif arg and os.path.isfile(os.path.expanduser(arg)):
+        with open(os.path.expanduser(arg), errors="replace") as f:
+            got = account.from_text(f.read())
+        if not got:
+            raise SystemExit(f"hum: no signed-in YouTube cookie in {arg} (it needs {account.NEED})")
+        a = account.sign_in(*got, source="paste")
+    elif arg in account.BROWSERS or (arg == "" and not control.on_termux()):
+        try:
+            c, b = account.from_browser(arg or None)
+        except account.NotSignedIn as e:
+            raise SystemExit(f"hum: {e}\n  sign in at https://music.youtube.com in your browser, then  hum login  again"
+                             f"\n  (or: hum login paste)")
+        a = account.sign_in(c, "0", f"browser:{b}")
+    elif arg == "":                                        # the phone: the hum app's sign-in page
+        before = (account.load() or {}).get("at")
+        control.wake_companion(extra=("--es", "login", "start"))
+        print("sign in on the hum app's page (it just opened); waiting…  (Ctrl-C to stop; or: hum login paste)")
+        end = time.time() + 600
+        while time.time() < end:
+            time.sleep(1)
+            now = account.load() or {}
+            if now.get("at") != before:
+                a = now
+                break
+        if not a:
+            raise SystemExit("hum: no sign-in came from the app (update it with  hum update  if it showed no page)")
+    else:
+        raise SystemExit("usage: hum login [paste|FILE|" + "|".join(account.BROWSERS) + "]")
+    handle = f" ({a['handle']})" if a.get("handle") else ""
+    print(f"signed in as {a.get('name')}{handle}")
 
 
 def _client():
@@ -221,6 +331,9 @@ def _main(argv=None):
             print(f"  the card: {out}\n")
         return
 
+    if cmd in ("login", "logout", "account", "liked", "playlists", "home"):
+        return _account(cmd, arg.strip())
+
     if cmd == "quit":
         if control.running():
             control.quit()
@@ -228,6 +341,20 @@ def _main(argv=None):
         return
     if cmd in ("status", "queue") and not control.running():
         print("hum is not running")
+        return
+
+    if cmd in ("like", "dislike", "unlike"):              # rate this song (or the one named) on YouTube Music
+        from . import account
+        if not account.signed_in():
+            raise SystemExit("hum: not signed in: run  hum login")
+        if arg.strip():
+            vid = yt.vid_of(arg) or _items(arg)[0]["id"]
+        else:
+            vid = yt.vid_of(_client().get("path") or "") if control.running() else None
+            if not vid:
+                raise SystemExit("hum: nothing playing (or: hum like URL)")
+        yt.rate(vid, dict(like="like", dislike="dislike", unlike="none")[cmd])
+        print({"like": "liked", "dislike": "disliked", "unlike": "rating taken back"}[cmd])
         return
 
     c = _client()

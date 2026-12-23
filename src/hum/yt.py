@@ -242,7 +242,76 @@ def channel(id, tab="videos"):
                 channel_id=info.get("channel_id"))
 
 
+# ---------------------------------------------------------------- your account (account.py: signing in)
+def from_any(x):
+    """A home-feed or library entry, whatever it is: song, album, playlist, artist."""
+    if x.get("videoId"):
+        return from_song(x)
+    bid = x.get("browseId") or ""
+    if bid.startswith("MPRE") or x.get("type") in ("Album", "Single", "EP"):
+        return from_album(x)
+    if bid.startswith("UC") and not x.get("playlistId"):
+        return from_artist(x)
+    if x.get("playlistId") or bid.startswith("VL"):
+        p = from_playlist(x)
+        if p.get("id") == x.get("playlistId") or not p.get("id"):
+            p["id"] = x.get("playlistId") or p.get("id")
+        return p
+    return None
+
+
+def my_home():
+    """Your YouTube Music: liked songs and your playlists, then the home feed made for you."""
+    from . import account
+
+    def go(m):
+        import concurrent.futures
+        with concurrent.futures.ThreadPoolExecutor(2) as ex:
+            pls = ex.submit(m.get_library_playlists, 50)
+            home = ex.submit(m.get_home, 8)
+            mine = [i for i in clean(from_playlist(p) for p in pls.result()) if i["id"] not in ("LM", "SE")]
+            feed = [dict(title=(s.get("title") or "").lower(), items=clean(from_any(x) for x in s.get("contents") or [] if x))
+                    for s in home.result()]
+        liked = dict(type="playlist", id="LM", title="Liked songs", sub="your likes", thumb=None)
+        return [dict(title="your library", items=[liked] + mine), *feed]
+
+    a = account.load() or {}
+    return view(a.get("name") or "you", "YouTube Music, signed in", account.call(go), playable=[])
+
+
+def liked(limit=1000):
+    from . import account
+    p = account.call(lambda m: m.get_liked_songs(limit))
+    items = clean(from_song(t) for t in p.get("tracks") or [])
+    return view("Liked songs", f"{len(items)} songs", [dict(title="", items=items)], kind="playlist")
+
+
+def my_playlist(id):
+    from . import account
+    if id == "LM":
+        return liked()
+    p = account.call(lambda m: m.get_playlist(id, limit=None))
+    items = clean(from_song(t) for t in p.get("tracks") or [])
+    return view(p.get("title") or "playlist", " · ".join(filter(None, [(p.get("author") or {}).get("name") if isinstance(p.get("author"), dict) else None,
+                                                                      f"{len(items)} songs"])), [dict(title="", items=items)], kind="playlist")
+
+
+def rate(vid, how):
+    """how: like, dislike or none (take a like or a dislike back)."""
+    from . import account
+    from ytmusicapi.models.content.enums import LikeStatus
+    st = dict(like=LikeStatus.LIKE, dislike=LikeStatus.DISLIKE, none=LikeStatus.INDIFFERENT)[how]
+    account.call(lambda m: m.rate_song(vid, st))
+
+
 def playlist(id):
+    from . import account
+    if id == "LM" or account.signed_in():                 # (yours, private ones too, and your likes: signed in)
+        try:
+            return my_playlist(id)
+        except Exception:
+            if id == "LM":
+                raise
     info = ydl(f"https://www.youtube.com/playlist?list={id}", end=300)
     items = clean(from_ydl(e) for e in info.get("entries") or [])
     return view(info.get("title") or "playlist", " · ".join(filter(None, [info.get("uploader") or info.get("channel"), f"{len(items)} videos"])),

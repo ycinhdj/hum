@@ -189,7 +189,14 @@ public class HumService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String a = intent != null ? intent.getAction() : null;
-        if ("toggle".equals(a)) send("{\"cmd\":\"toggle\"}");
+        if ("account".equals(a) && intent.getStringExtra("cookie") != null) {   // Login's (or renew's) cookies
+            try {
+                send(new JSONObject().put("cmd", "account").put("cookie", intent.getStringExtra("cookie"))
+                        .put("renew", intent.getBooleanExtra("renew", false)).toString());
+            } catch (Exception ignored) {
+            }
+        } else if ("login-renew".equals(a)) main.post(this::renewLogin);
+        else if ("toggle".equals(a)) send("{\"cmd\":\"toggle\"}");
         else if ("next".equals(a)) send("{\"cmd\":\"next\"}");
         else if ("prev".equals(a)) send("{\"cmd\":\"prev\"}");
         else if ("autoplay".equals(a)) send("{\"cmd\":\"autoplay\"}");
@@ -252,6 +259,15 @@ public class HumService extends Service {
                         main.post(() -> lyric(j.optString("lyric"), j.optString("vid")));
                         continue;
                     }
+                    if (!state && j.has("login")) {        // the account: renew its cookies quietly, or forget them
+                        String l = j.optString("login");
+                        if ("renew".equals(l)) main.post(this::renewLogin);
+                        else if ("forget".equals(l)) main.post(() -> {
+                            android.webkit.CookieManager.getInstance().removeAllCookies(null);
+                            android.webkit.CookieManager.getInstance().flush();
+                        });
+                        if (!j.has("toast")) continue;
+                    }
                     if (!state && j.has("toast")) {        // download news: a toast, not a new state
                         final String t = j.optString("toast");
                         main.post(() -> android.widget.Toast.makeText(this, "hum: " + t, android.widget.Toast.LENGTH_SHORT).show());
@@ -281,7 +297,7 @@ public class HumService extends Service {
         byte[] r = new byte[16];
         new java.security.SecureRandom().nextBytes(r);
         String mine = hex(r);
-        String hello = new JSONObject().put("cmd", "hello").put("lyrics", true)   // what this app understands
+        String hello = new JSONObject().put("cmd", "hello").put("lyrics", true).put("login", true)   // what this app understands
                 .put("nonce", mine).put("mac", mac(key, "app:" + nonce)).toString();
         o.write((hello + "\n").getBytes(StandardCharsets.UTF_8));
         o.flush();
@@ -301,6 +317,46 @@ public class HumService extends Service {
         StringBuilder s = new StringBuilder();
         for (byte x : b) s.append(String.format("%02x", x));
         return s.toString();
+    }
+
+    /** YouTube stopped taking the cookies hum has: open YouTube Music unseen (its page refreshes them, signed in
+     *  as before) and hand the new ones over. Nothing to tap; if the session is gone, `hum login` again. */
+    android.webkit.WebView renewing;
+
+    void renewLogin() {
+        if (renewing != null) return;
+        try {
+            renewing = new android.webkit.WebView(getApplicationContext());
+        } catch (Exception e) {
+            return;                                        // (no WebView on this phone)
+        }
+        Login.setup(renewing);
+        final android.webkit.WebView w = renewing;
+        Runnable end = () -> {
+            if (renewing == w) {
+                renewing = null;
+                w.destroy();
+            }
+        };
+        w.setWebViewClient(new android.webkit.WebViewClient() {
+            @Override
+            public void onPageFinished(android.webkit.WebView v, String url) {
+                if (renewing != w || url == null || !url.startsWith(Login.MUSIC)) return;
+                String c = Login.cookies();
+                if (c != null) send(jsonAccount(c));
+                main.post(end);
+            }
+        });
+        w.loadUrl(Login.MUSIC + "/");
+        main.postDelayed(end, 45000);
+    }
+
+    static String jsonAccount(String cookie) {
+        try {
+            return new JSONObject().put("cmd", "account").put("cookie", cookie).put("renew", true).toString();
+        } catch (Exception e) {
+            return "{}";
+        }
     }
 
     void send(String msg) {
