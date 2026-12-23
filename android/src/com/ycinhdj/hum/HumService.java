@@ -196,6 +196,7 @@ public class HumService extends Service {
             } catch (Exception ignored) {
             }
         } else if ("login-renew".equals(a)) main.post(this::renewLogin);
+        else if ("login-debug".equals(a) && intent.getStringExtra("msg") != null) send(intent.getStringExtra("msg"));
         else if ("toggle".equals(a)) send("{\"cmd\":\"toggle\"}");
         else if ("next".equals(a)) send("{\"cmd\":\"next\"}");
         else if ("prev".equals(a)) send("{\"cmd\":\"prev\"}");

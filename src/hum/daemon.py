@@ -936,6 +936,10 @@ class Daemon:
         if cmd == "ao-reload":                             # the companion saw Android's audio devices change
             await self.reload_audio(msg.get("why") or "audio devices changed")
             return
+        if cmd == "login-debug":                           # the sign-in page's progress: page, cookie names only
+            names = [n for n in msg.get("names") or [] if isinstance(n, str)][:60]
+            print(f"hum daemon: sign-in page at {str(msg.get('page'))[:80]}: cookies {' '.join(names)}", flush=True)
+            return
         if cmd == "account":                               # the app's sign-in page: its YouTube cookies (paired app only)
             self.spawn(self.account_from_app(msg))
             return

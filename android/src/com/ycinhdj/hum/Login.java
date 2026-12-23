@@ -3,7 +3,6 @@ package com.ycinhdj.hum;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
-import android.graphics.Bitmap;
 import android.os.Bundle;
 import android.webkit.CookieManager;
 import android.webkit.WebResourceRequest;
@@ -28,25 +27,15 @@ public class Login extends Activity {
         setup(web);
         web.setWebViewClient(new WebViewClient() {
             @Override
-            public void onPageStarted(WebView v, String url, Bitmap icon) {
-                check(url);
-            }
-
-            @Override
             public void onPageFinished(WebView v, String url) {
-                check(url);
+                tell(url);
+                check();
             }
 
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
-                String h = r.getUrl().getHost();       // Google's and YouTube's pages here; anything else, a browser
-                if (h != null && (h.endsWith("google.com") || h.endsWith("youtube.com") || h.endsWith("gstatic.com")
-                        || h.endsWith("googleusercontent.com") || h.endsWith("youtube-nocookie.com"))) return false;
-                try {
-                    startActivity(new Intent(Intent.ACTION_VIEW, r.getUrl()));
-                } catch (Exception ignored) {
-                }
-                return true;
+                String sch = r.getUrl().getScheme();     // web pages stay here; links meant for apps (intent:,
+                return !("https".equals(sch) || "http".equals(sch));   // YouTube's app links) go nowhere
             }
         });
         setContentView(web);
@@ -62,15 +51,62 @@ public class Login extends Activity {
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, true);
     }
 
-    /** music.youtube.com, signed in: hand the cookies over (once). */
-    void check(String url) {
-        if (sent || url == null || !url.startsWith(MUSIC)) return;
+    final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+    boolean handedOff;
+
+    /** Every second while open: signed in to YouTube Music? Then hand the cookies over (once) and close. Signed in
+     *  to Google but not yet to YouTube: go through YouTube's own sign-in hand-off, which sets its cookies. */
+    void check() {
+        if (sent || isFinishing()) return;
         String c = cookies();
-        if (c == null) return;
-        sent = true;
-        give(this, c, false);
-        Toast.makeText(this, "hum: signed in, checking with YouTube Music…", Toast.LENGTH_SHORT).show();
-        finish();
+        if (c != null) {
+            sent = true;
+            give(this, c, false);
+            Toast.makeText(this, "hum: signed in, checking with YouTube Music…", Toast.LENGTH_SHORT).show();
+            finish();
+            return;
+        }
+        String g = CookieManager.getInstance().getCookie("https://accounts.google.com");
+        String at = web.getUrl();
+        if (!handedOff && g != null && g.contains("SAPISID=") && at != null && !at.contains("accounts.google.com")) {
+            handedOff = true;                              // (Google is done with us: YouTube's turn)
+            web.loadUrl("https://www.youtube.com/signin?action_handle_signin=true&next=https%3A%2F%2Fmusic.youtube.com%2F");
+        }
+    }
+
+    final Runnable poll = new Runnable() {
+        public void run() {
+            check();
+            if (!sent && !isFinishing()) main.postDelayed(this, 1000);
+        }
+    };
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        main.postDelayed(poll, 1000);
+    }
+
+    @Override
+    protected void onPause() {
+        main.removeCallbacks(poll);
+        super.onPause();
+    }
+
+    /** For hum's log: which page, and the names (never the values) of the cookies there. */
+    void tell(String url) {
+        try {
+            android.net.Uri u = android.net.Uri.parse(url);
+            org.json.JSONArray names = new org.json.JSONArray();
+            for (String site : new String[]{MUSIC, "https://accounts.google.com"}) {
+                String c = CookieManager.getInstance().getCookie(site);
+                if (c != null) for (String kv : c.split(";")) names.put(site.contains("google") ? "g:" + kv.split("=")[0].trim() : kv.split("=")[0].trim());
+            }
+            Intent i = new Intent(this, HumService.class).setAction("login-debug");
+            i.putExtra("msg", new org.json.JSONObject().put("cmd", "login-debug").put("page", u.getHost() + u.getPath()).put("names", names).toString());
+            startForegroundService(i);
+        } catch (Exception ignored) {
+        }
     }
 
     /** YouTube Music's cookies, if they are a signed-in session's. */

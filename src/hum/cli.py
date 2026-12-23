@@ -114,6 +114,18 @@ def _account(cmd, arg):
                 print(f"  {i['title']} — {i.get('sub') or i['type']}")
 
 
+def _app_version():
+    """The hum app's version code on this phone (0: not installed or unknown)."""
+    import subprocess
+    try:
+        out = subprocess.run(["cmd", "package", "list", "packages", "--show-versioncode", "com.ycinhdj.hum"],
+                             capture_output=True, text=True, timeout=10).stdout
+    except Exception:
+        return 1 << 30                                     # (can't tell: try anyway)
+    m = re.search(r"package:com\.ycinhdj\.hum versionCode:(\d+)", out)
+    return int(m.group(1)) if m else 0
+
+
 def _login(arg):
     import subprocess
     import time
@@ -147,6 +159,9 @@ def _login(arg):
                              f"\n  (or: hum login paste)")
         a = account.sign_in(c, "0", f"browser:{b}")
     elif arg == "":                                        # the phone: the hum app's sign-in page
+        if _app_version() < 4027:                          # (built before the sign-in page: it ignores the request)
+            raise SystemExit("hum: the hum app on this phone is too old for signing in: update it (hum update), "
+                             "then hum login again")
         before = (account.load() or {}).get("at")
         control.wake_companion(extra=("--es", "login", "start"))
         print("sign in on the hum app's page (it just opened); waiting…  (Ctrl-C to stop; or: hum login paste)")
@@ -233,6 +248,8 @@ def main(argv=None):
         raise SystemExit(f"hum: the player said no ({e})")
     except ConnectionError:
         raise SystemExit("hum: the player went away")
+    except KeyboardInterrupt:                              # Ctrl-C (e.g. while hum login waits): no traceback
+        raise SystemExit(130)
     except Exception as e:                                 # the network (YouTube cut the connection, no internet)
         import socket
         import ssl
