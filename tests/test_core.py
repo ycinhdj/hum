@@ -731,3 +731,32 @@ def test_mpv_hangup_is_quiet():
     errs, seen = asyncio.run(go())
     assert errs == {mpv.MpvError}
     assert seen == []
+
+
+def test_likes_mix():
+    """Radio from your likes: liked songs (one in three) between the radios of liked seeds; nothing to avoid, no repeats."""
+    import random
+    liked = [dict(id=f"L{i:010d}", title=f"liked {i}") for i in range(30)]
+    asked = []
+
+    def radio_of(vid):
+        asked.append(vid)
+        return [dict(id=f"R{vid[-6:]}{k:04d}", title="like it") for k in range(8)] + [liked[0]]   # (a radio can hold a liked song)
+
+    avoid = {liked[1]["id"], liked[2]["id"]}
+    out = yt.likes_mix(liked, 10, avoid, radio_of=radio_of, rnd=random.Random(1))
+    ids = [i["id"] for i in out]
+    assert len(out) == 10 and len(set(ids)) == 10 and not avoid & set(ids)
+    assert len(asked) == 2 and not set(asked) & set(ids)        # two seeds: their radios are queued, not the seeds
+    own = [i for i in ids if i.startswith("L")]
+    assert 3 <= len(own) <= 5                                   # a mix, not just your likes again
+    assert yt.likes_mix([], 10, radio_of=radio_of) == []
+    assert len(yt.likes_mix(liked[:3], 10, radio_of=lambda v: [])) == 1   # no radio: just the liked songs left
+
+
+def test_library_tab_fits():
+    from hum.tui import TABS, Tabs
+    assert ("library", "library") in TABS
+    for w in (49, 50, 58):
+        badge, numbers, gap, labels = Tabs().layout_for(w)
+        assert sum(map(len, labels)) + len(TABS) * (2 + gap) <= w, w

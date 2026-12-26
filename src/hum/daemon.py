@@ -40,6 +40,7 @@ class Daemon:
         self.paused = True
         self.skips = {}
         self.radio_done = set()
+        self.liked_cache = (0.0, [])                       # (when, your liked songs): for the radio from your likes
         self.wakelock = False
         self.notify_task = None
         self.notify_line = None
@@ -113,6 +114,7 @@ class Daemon:
             raise SystemExit("hum: mpv did not start (see mpv.log)")
         self.c = await mpv.AsyncClient(sock).connect()
         await self.c.command("set_property", "user-data/hum/autoplay", self.cfg["autoplay"])
+        await self.c.command("set_property", "user-data/hum/radio-from", self.cfg["autoplay_from"])
         await self.c.command("set_property", mpv.META, {})
         await self.publish_offline()
         await self.set_even(self.even_saved(), keep=False)
@@ -129,6 +131,7 @@ class Daemon:
         await self.c.observe("playlist-count", lambda *_: self.spawn(self.check_autoplay()))
         await self.c.observe(mpv.META, lambda *_: self.spawn(self.broadcast()))
         await self.c.observe("user-data/hum/autoplay", lambda *_: self.spawn(self.broadcast()))
+        await self.c.observe("user-data/hum/radio-from", lambda *_: self.spawn(self.check_autoplay()))
         await self.c.observe("loop-file", lambda *_: self.spawn(self.broadcast()))
         await self.c.observe("chapter", self.on_chapter)
         for p in ("chapter-list", "ab-loop-a", "ab-loop-b"):
@@ -547,18 +550,53 @@ class Daemon:
         if not vid or vid in self.radio_done:
             return
         self.radio_done.add(vid)
-        try:
-            items = await asyncio.to_thread(yt.radio, vid)
-        except Exception as e:
-            print("hum daemon: radio failed:", e, flush=True)
-            return
         pl = await self.c.get("playlist", [])
         have = {yt.vid_of(e.get("filename", "")) for e in pl}
         recent = {h.get("id") for h in _history(120)}       # (half of the lines are listening times)
-        fresh = [i for i in items if i["id"] not in have and i["id"] not in recent][: self.cfg["radio_batch"]]
+        fresh, word = [], "radio"
+        if await self.c.get("user-data/hum/radio-from") == "likes":
+            try:
+                fresh, word = await self.likes_mix(self.cfg["radio_batch"], have | recent), "your likes"
+            except Exception as e:                         # (signed out, or YouTube Music failed: the song's radio)
+                print("hum daemon: radio from your likes failed:", e, flush=True)
+        if not fresh:
+            try:
+                items = await asyncio.to_thread(yt.radio, vid)
+            except Exception as e:
+                print("hum daemon: radio failed:", e, flush=True)
+                return
+            fresh, word = [i for i in items if i["id"] not in have and i["id"] not in recent][: self.cfg["radio_batch"]], "radio"
         if fresh:
             await mpv.aenqueue(self.c, fresh, "append")
-            await self.c.command("show-text", f"radio: +{len(fresh)}")
+            await self.c.command("show-text", f"{word}: +{len(fresh)}")
+
+    async def likes_mix(self, n, avoid):
+        """n songs for the radio from your likes (your liked songs fetched once an hour)."""
+        from . import account
+        if not account.signed_in():
+            raise RuntimeError("not signed in (hum login)")
+        when, liked = self.liked_cache
+        if not liked or time.time() - when > 3600:
+            v = await asyncio.to_thread(yt.liked)
+            liked = [i for s in v["sections"] for i in s["items"]]
+            self.liked_cache = (time.time(), liked)
+        return await asyncio.to_thread(yt.likes_mix, liked, n, avoid)
+
+    async def likes_radio(self):
+        """`hum radio likes`, the library's "Radio from your likes": a fresh queue, and autoplay keeps it going."""
+        try:
+            items = await self.likes_mix(max(self.cfg["radio_batch"], 10), {h.get("id") for h in _history(120)})
+        except Exception as e:
+            print("hum daemon: radio from your likes failed:", e, flush=True)
+            await self.c.command("show-text", f"radio from your likes: {e}")
+            return
+        if not items:
+            return
+        await self.c.command("set_property", "user-data/hum/radio-from", "likes")
+        await self.c.command("set_property", "user-data/hum/autoplay", True)
+        await mpv.aenqueue(self.c, items, "replace")
+        await self.c.command("set_property", "pause", False)
+        await self.c.command("show-text", f"radio from your likes: {len(items)} songs")
 
     async def skip(self, d, by_chapter=True):
         """⏭ / ⏮ from anywhere. In a video with chapters they go chapter by chapter (a chapter loop moves along);
@@ -1066,6 +1104,8 @@ class Daemon:
         name, arg = (a[0], a[1] if len(a) > 1 else None) if a else (None, None)
         if name == "hum-radio" and arg:                    # a song played on its own: its radio becomes the queue
             self.spawn(self.radio_fill(arg))
+        elif name == "hum-likes-radio":                    # hum radio likes, the library's radio from your likes
+            self.spawn(self.likes_radio())
         elif name == "hum-skip" and arg:                   # the TUI's . and , (the CLI's next / prev)
             self.spawn(self.skip(1 if arg == "next" else -1, by_chapter=a[2:3] != ["track"]))
         elif name == "hum-sleep":                          # the TUI's z (cycle), the CLI's hum sleep MIN|song|off

@@ -394,6 +394,56 @@ def radio(id, limit=25):
     return list({i["id"]: i for i in items}.values())[:limit]
 
 
+def likes_mix(liked, n=10, avoid=(), radio_of=None, seeds=2, rnd=None):
+    """Radio from your likes: a few of your liked songs, between songs like them (the radios of a couple of liked
+    songs picked at random). None of `avoid` (what is queued, or played lately)."""
+    import random
+    rnd = rnd or random
+    radio_of = radio_of or radio
+    avoid = set(avoid)
+    pool = [i for i in liked if i["id"] not in avoid]
+    if not pool:
+        return []
+    rnd.shuffle(pool)
+    similar = []
+    for seed in pool[:seeds]:
+        try:
+            similar += radio_of(seed["id"])
+        except Exception:
+            continue
+    rnd.shuffle(similar)
+    own = pool[seeds:]                                     # (the seeds themselves are not queued: their radio is)
+    out, seen = [], set(avoid)
+    while len(out) < n and (own or similar):
+        take = own if own and (len(out) % 3 == 0 or not similar) else similar   # one liked song in three
+        it = take.pop(0)
+        if it["id"] not in seen:
+            seen.add(it["id"])
+            out.append(it)
+    return out
+
+
+def library():
+    """Your YouTube Music library: liked songs and playlists, saved albums, the artists you follow."""
+    from . import account
+
+    def go(m):
+        import concurrent.futures
+        with concurrent.futures.ThreadPoolExecutor(3) as ex:
+            pls, als, ars = (ex.submit(m.get_library_playlists, 100), ex.submit(m.get_library_albums, 100),
+                             ex.submit(m.get_library_subscriptions, 200))
+            mine = [i for i in clean(from_playlist(p) for p in pls.result()) if i["id"] not in ("LM", "SE")]
+            albums = clean(from_any(a) for a in als.result())
+            artists = clean(from_any(a) for a in ars.result())
+        liked = dict(type="playlist", id="LM", title="Liked songs", sub="your likes", thumb=None)
+        radio = dict(type="likes-radio", id="likes-radio", title="Radio from your likes",
+                     sub="your liked songs, and songs like them", thumb=None)
+        return [dict(title="playlists", items=[radio, liked] + mine), dict(title="albums", items=albums),
+                dict(title="artists", items=artists)]
+
+    return account.call(go)
+
+
 def info(vid):
     """Track metadata for a bare video id (title, artists, length) from YouTube Music's watch playlist."""
     try:

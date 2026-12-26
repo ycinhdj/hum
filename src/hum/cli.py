@@ -24,7 +24,9 @@ hum even [on|off]         even volume: loud and quiet songs levelled to a simila
 hum wrapped [YEAR|YYYY-MM|month|all] [--card]   your year (or month) in music (--card: a picture to share)
 hum convert                  make saved Opus songs .m4a (for watches, cars, iPhones), tags and covers kept
 hum vol [+|-]N            volume
-hum autoplay on|off       radio top-up when the queue runs out
+hum autoplay on|off|song|likes   when the queue runs out, go on with the last song's radio (song), or
+                          with your likes and songs like them (likes: signed in)
+hum radio likes           play a radio from your likes now (signed in)
 hum chapters              the chapters of this video (if it has some)
 hum chapter N|next|prev   play chapter N (from 1), or the next / previous one
 hum loop [off|chapter|track]   repeat this chapter or the track; no argument = cycle
@@ -193,7 +195,7 @@ def status(c, as_json=False):
     st = dict(id=vid, title=meta.get("title") or c.get("media-title"), artist=meta.get("sub"),
               position=c.get("time-pos"), duration=c.get("duration") or meta.get("duration"),
               paused=c.get("pause"), volume=c.get("volume"), queue_pos=c.get("playlist-pos"), queue_len=c.get("playlist-count"),
-              autoplay=c.get("user-data/hum/autoplay"))
+              autoplay=c.get("user-data/hum/autoplay"), autoplay_from=c.get("user-data/hum/radio-from") or "song")
     if as_json:
         print(json.dumps(st, ensure_ascii=False))
     elif not vid:
@@ -389,6 +391,12 @@ def _main(argv=None):
             mpv.enqueue(c, items, dict(add="append", **{"next-up": "next"})[cmd])
         print(("playing " if cmd == "play" else "queued ") + ", ".join(i.get("title") or i["id"] for i in items[:3])
               + (f" (+{len(items) - 3})" if len(items) > 3 else ""))
+    elif cmd == "radio" and arg == "likes":
+        from . import account
+        if not account.signed_in():
+            raise SystemExit("hum: not signed in: run  hum login")
+        c.command("script-message", "hum-likes-radio")    # (the daemon looks the songs up, and starts them)
+        print("radio from your likes: starting")
     elif cmd == "radio":
         if arg:
             seed = _items(arg)[0]
@@ -443,9 +451,17 @@ def _main(argv=None):
         else:
             c.command("set_property", "volume", float(arg))
     elif cmd == "autoplay":
+        if arg in ("song", "likes"):
+            if arg == "likes":
+                from . import account
+                if not account.signed_in():
+                    raise SystemExit("hum: not signed in: run  hum login")
+            c.command("set_property", "user-data/hum/radio-from", arg)
+            arg = "on"
         on = {"on": True, "off": False}.get(arg, not c.get("user-data/hum/autoplay"))
         c.command("set_property", "user-data/hum/autoplay", on)
-        print("autoplay", "on" if on else "off")
+        frm = c.get("user-data/hum/radio-from") or "song"
+        print("autoplay", ("on: " + ("your likes" if frm == "likes" else "the last song's radio")) if on else "off")
     elif cmd == "download":                                # the player does it: the TUI and the widget show it too
         words = arg.split()
         if words[:1] == ["queue"]:

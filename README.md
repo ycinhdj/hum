@@ -56,11 +56,15 @@ YouTube music in your terminal. Made on Termux, and it runs on any Linux box wit
   in the TUI `x` twice deletes one. Their lyrics come from the files too, so they show with no connection.
 - **Your YouTube Music account** (optional): `hum login` signs in. On the phone, the hum app opens Google's own
   sign-in page; on a computer, hum takes the session from your browser (`hum login firefox`, or `chrome`, `brave`…;
-  `hum login paste` takes copied request headers). Then the TUI's home is your own, `hum liked`, `hum playlists`
-  and `hum home` list yours, `l` in the TUI (or `hum like`, `hum dislike`, `hum unlike`) rates the song, and what you
-  play (30 s or more) goes in your YouTube Music history, so its recommendations learn from it (`yt_history = false`
+  `hum login paste` takes copied request headers). Then the TUI's home is your own, its **library** tab (`8`) has
+  your playlists, liked songs, albums and the artists you follow (`hum liked`, `hum playlists` and `hum home` list
+  them in a shell), `l` in the TUI (or `hum like`, `hum dislike`, `hum unlike`) rates the song, and what you play
+  (30 s or more) goes in your YouTube Music history, so its recommendations learn from it (`yt_history = false`
   stops that). hum asks for no password: it keeps only the session cookies, in `~/.local/state/hum/account.json`
   (readable by you alone), renews them quietly when YouTube stops taking them, and `hum logout` deletes them.
+- **Radio from your likes** (signed in): `hum radio likes`, or its row at the top of the library, plays your liked
+  songs mixed with songs like them. `hum autoplay likes` (or `R` twice in the TUI) keeps any queue going that way
+  when it runs out; `autoplay_from = "likes"` makes that the default.
 - **SponsorBlock**: skips the non-music parts of music videos (intros, talking). The lookup sends only a 4-character
   hash prefix, never the video id.
 - **Keeps playing** when you close it: playback lives in a background mpv. Quit and reopen, or drive it from the shell.
@@ -123,16 +127,18 @@ hum quit                     # stop the music and the background player
 | `←` `→` | seek 10 s |
 | `+` `-` | volume |
 | `/` | search (`ctrl+t` switches YouTube Music / YouTube) |
-| `tab`, `1`–`7` | search · queue · now · lyrics · history · chapters · saved |
+| `tab`, `1`–`8` | search · queue · now · lyrics · history · chapters · saved · library |
 | `enter` | play now, as a new queue: a song with its radio behind it, or (in an album or playlist) that list from this song; on an album, artist or playlist: open it |
 | `n` / `a` | play next / add to the queue (works on albums and playlists too) |
 | `P` / `A` | play all / add all from the page |
-| `r` / `R` | radio from the song / autoplay radio on or off |
+| `r` / `R` | radio from the song / autoplay: the last song's radio → your likes (signed in) → off |
 | `c` · `L` · `m` | chapters tab · loop: chapter → track → off · jump to the most replayed part |
 | `D` | download: this song, this chapter, or everything up next |
 | `V` | even volume on / off |
 | `z` | sleep timer: 15 → 30 → 60 min → the end of this song → off |
 | `7` | saved: what is in Music/hum (`enter` play, `P` play all saved songs offline, `x` twice: delete) |
+| `8` | library (signed in): your playlists, liked songs, albums and artists; the radio from your likes; `u` refresh |
+| `l` | like the song playing (signed in) |
 | chapters: `enter` `l` `d` | play the chapter · loop it (again to stop) · download it; a tap on its ⟲ or ⤓ does the same |
 | queue: `d` `J` `K` `s` `C` | remove · move down / up · shuffle upcoming · clear |
 | `q` / `Q` | close (music keeps playing) / stop everything |
@@ -184,6 +190,7 @@ the signed companion APK and `SHA256SUMS`.
 volume = 70            # first-run volume (after that, the last one is kept)
 autoplay = true        # radio top-up when the queue runs out
 radio_batch = 10
+autoplay_from = "song" # what autoplay goes on with: the last song's radio, or "likes" (signed in)
 sponsorblock = true
 notification = true    # Android media notification
 wake_lock = true

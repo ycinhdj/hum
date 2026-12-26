@@ -19,11 +19,11 @@ from . import art, chapters, config, daemon, mpv, yt
 from .fmt import clock
 from .stage import Stage
 
-ICON = dict(video="♪", album="◉", artist="☻", playlist="≡", channel="▣")
+ICON = dict(video="♪", album="◉", artist="☻", playlist="≡", channel="▣", **{"likes-radio": "∞"})
 SPARK = " ▁▂▃▄▅▆▇█"
 TABS = [("browse", "search"), ("queue", "queue"), ("now", "now"), ("lyrics", "lyrics"), ("history", "history"), ("chapters", "chapters"),
-        ("saved", "saved")]
-SHORT = {"lyrics": "lyric", "history": "past", "chapters": "chap"}     # the labels on a narrow screen
+        ("saved", "saved"), ("library", "library")]
+SHORT = {"browse": "find", "lyrics": "lyric", "history": "past", "chapters": "chap", "library": "lib"}     # the labels on a narrow screen
 
 
 def rgb(c):
@@ -178,7 +178,7 @@ class Bar(Widget):
         elif st.get("loop-file") == "inf":
             flags.append("⟲ track")
         if st.get("autoplay"):
-            flags.append("∞ radio")
+            flags.append("∞ likes" if st.get("radio-from") == "likes" else "∞ radio")
         flags.append(f"vol {int(st.get('volume') or 0)}")
         n, cnt = st.get("playlist-pos"), st.get("playlist-count") or 0
         if cnt:
@@ -259,7 +259,7 @@ class HumApp(App):
     Screen { background: $background; }
     Tabs { height: 1; padding: 0 0; }
     ContentSwitcher { height: 1fr; }
-    #browse, #queue, #history, #chapters, #saved { layout: vertical; }
+    #browse, #queue, #history, #chapters, #saved, #library { layout: vertical; }
     #search { border-title-color: $hum-accent; border-subtitle-color: $hum-accent 70%; border: round $hum-accent 50%; height: 3; margin: 0 0; }
     #search:focus { border: round magenta; }
     .head { height: 1; padding: 0 1; color: $text-muted; text-wrap: nowrap; text-overflow: ellipsis; }
@@ -287,6 +287,7 @@ class HumApp(App):
         Binding("5", "show('history')", "history", show=False),
         Binding("6", "show('chapters')", "chapters", show=False),
         Binding("7", "show('saved')", "saved", show=False),
+        Binding("8", "show('library')", "library", show=False),
         Binding("tab", "cycle_tab", "tab", show=False, priority=True),
         Binding("left", "seek(-10)", "-10s", show=False),
         Binding("right", "seek(10)", "+10s", show=False),
@@ -316,6 +317,8 @@ class HumApp(App):
         self.covers: dict = {}
         self.saved_rows: list = []
         self.saved_armed = None
+        self.lib_rows: list = []                 # items behind the library list (None = a section title)
+        self.lib_at = 0.0                        # when the library was fetched
         self.skips: dict = {}
         self.scope = self.cfg["scope"]
         self.stack: list = []                    # browse history: [(view, highlighted)]
@@ -348,6 +351,9 @@ class HumApp(App):
             with Vertical(id="saved"):
                 yield Static(classes="head", id="saved-head")
                 yield OptionList(id="saved-list")
+            with Vertical(id="library"):
+                yield Static(classes="head", id="library-head")
+                yield OptionList(id="library-list")
         yield Bar()
         yield Footer(compact=True, show_command_palette=False)
 
@@ -363,7 +369,8 @@ class HumApp(App):
             daemon.wake_companion()                        # we are on screen: Android allows the launch
         for p in ("path", "pause", "duration", "volume", "playlist", "playlist-pos", "playlist-count", "media-title",
                   "chapter-list", "chapter", "ab-loop-a", "ab-loop-b", "loop-file", mpv.META, "user-data/hum/autoplay",
-                  "user-data/hum/download", "stream-path", "user-data/hum/sleep", "user-data/hum/even"):
+                  "user-data/hum/download", "stream-path", "user-data/hum/sleep", "user-data/hum/even",
+                  "user-data/hum/radio-from"):
             await self.c.observe(p, self.on_prop)
         self.time_due = True                               # read time-pos at the next tick (it isn't observed:
         self.c.on_event(self.on_message)                   # mpv would send it ~20 times a second)
@@ -383,7 +390,8 @@ class HumApp(App):
             self.dirty |= {"bar", "queue", "now"}
             return
         key = {"user-data/hum/autoplay": "autoplay", "user-data/hum/download": "download",
-               "user-data/hum/sleep": "sleep", "user-data/hum/even": "even"}.get(name, name)
+               "user-data/hum/sleep": "sleep", "user-data/hum/even": "even",
+               "user-data/hum/radio-from": "radio-from"}.get(name, name)
         self.st[key] = value
         if name in ("path", "pause", "duration"):
             self.time_due = True
@@ -505,7 +513,7 @@ class HumApp(App):
         self.query_one(ContentSwitcher).current = key
         self.query_one(Tabs).render_tabs(key)
         target = dict(browse="#results", queue="#queue-list", history="#history-list", chapters="#chapter-list",
-                      saved="#saved-list").get(key)
+                      saved="#saved-list", library="#library-list").get(key)
         if key == "queue" and "queue" in self.dirty:
             self.dirty.discard("queue")
             self.fill_queue()
@@ -513,6 +521,8 @@ class HumApp(App):
             self.fill_history()
         if key == "saved":
             self.fill_saved()
+        if key == "library" and time.time() - self.lib_at > 600:   # (fetched again after 10 min; u: now)
+            self.fill_library()
         if key == "chapters":
             self.dirty.discard("chapters")
             self.fill_chapters()
@@ -677,7 +687,7 @@ class HumApp(App):
         if not isinstance(f, OptionList) or f.highlighted is None:
             return None
         rows = {"results": self.rows, "history-list": self.hist_rows, "queue-list": self.queue_rows,
-                "saved-list": [self.saved_play(e) for e in self.saved_rows]}.get(f.id)
+                "saved-list": [self.saved_play(e) for e in self.saved_rows], "library-list": self.lib_rows}.get(f.id)
         if rows is None or f.highlighted >= len(rows):
             return None
         return rows[f.highlighted]
@@ -696,6 +706,10 @@ class HumApp(App):
         """enter on an item: a song from an album or a playlist plays that list as the queue, from it; a song on
         its own (a search, history, an artist's page) starts a fresh queue: the song, then its radio."""
         t = it.get("type", "video")
+        if t == "likes-radio":
+            self.cmd("script-message", "hum-likes-radio")
+            self.notify("radio from your likes: looking up songs…", timeout=3)
+            return
         if t != "video":
             self.open_item(it)
             return
@@ -737,6 +751,10 @@ class HumApp(App):
         handled = True
         if lid == "saved-list" and key in ("x", "delete", "P"):
             self.saved_key(key, f.highlighted)
+        elif lid == "library-list" and key == "u":
+            self.fill_library()
+        elif lid == "library-list" and key in ("a", "n") and self.current_item() and self.current_item().get("type") != "likes-radio":
+            self.add_container(self.current_item(), "append" if key == "a" else "next")
         elif lid in ("results", "history-list", "saved-list"):
             it = self.current_item()
             if key == "escape" or key == "backspace":
@@ -849,6 +867,46 @@ class HumApp(App):
             self.notify(f"shuffled, but {failed} move{'s' * (failed > 1)} failed: the queue changed meanwhile", severity="warning")
         else:
             self.notify("shuffled upcoming tracks", timeout=2)
+
+    # ------------------------------------------------------------------ library
+    @work(exclusive=True, group="library")
+    async def fill_library(self):
+        from . import account
+        head = self.query_one("#library-head", Static)
+        ol = self.query_one("#library-list", OptionList)
+        if not account.signed_in():
+            ol.clear_options()
+            self.lib_rows = []
+            head.update(Text("your YouTube Music library: sign in first, with  hum login  in a shell", "grey50"))
+            return
+        head.update(Text("your library: loading…", "grey50"))
+        try:
+            sections = await asyncio.to_thread(yt.library)
+        except Exception as e:
+            head.update(Text(f"your library: {e} · u: try again", "red"))
+            return
+        self.lib_at = time.time()
+        keep = ol.highlighted
+        ol.clear_options()
+        rows, opts = [], []
+        for s in sections:
+            if not s["items"]:
+                continue
+            opts.append(Option(Text(("" if not opts else "\n") + f"{s['title'].upper()}  {len(s['items'])}", "bold grey50"), disabled=True))
+            rows.append(None)
+            for it in s["items"]:
+                opts.append(Option(item_prompt(it)))
+                rows.append(it)
+        self.lib_rows = rows
+        ol.add_options(opts)
+        ol.highlighted = keep if keep is not None and keep < len(rows) and rows[keep] else next((i for i, r in enumerate(rows) if r), None)
+        head.update(Text("your library · enter open · a add · n next · u refresh", "grey50"))
+
+    @on(OptionList.OptionSelected, "#library-list")
+    def library_selected(self, ev):
+        it = self.lib_rows[ev.option_index]
+        if it:
+            self.activate(it)
 
     # ------------------------------------------------------------------ saved
     @work(exclusive=True, group="saved")
@@ -989,9 +1047,19 @@ class HumApp(App):
         self.cmd("add", "volume", d)
 
     def action_autoplay(self):
-        on_ = not self.st.get("autoplay")
-        self.cmd("set_property", "user-data/hum/autoplay", on_)
-        self.notify("radio autoplay " + ("on: the queue never runs dry" if on_ else "off"), timeout=2)
+        """R: off → the last song's radio → your likes (signed in) → off."""
+        from . import account
+        on_, frm = self.st.get("autoplay"), self.st.get("radio-from") or "song"
+        if not on_:
+            nxt = ("song", True)
+        elif frm == "song" and account.signed_in():
+            nxt = ("likes", True)
+        else:
+            nxt = ("song", False)
+        self.cmd("set_property", "user-data/hum/radio-from", nxt[0])
+        self.cmd("set_property", "user-data/hum/autoplay", nxt[1])
+        self.notify("autoplay off" if not nxt[1] else "autoplay: the last song's radio, the queue never runs dry"
+                    if nxt[0] == "song" else "autoplay: your likes, and songs like them", timeout=2)
 
     @work(group="radio", exclusive=True)                    # (a newer r replaces one still looking)
     async def action_radio(self):

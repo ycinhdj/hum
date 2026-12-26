@@ -7,6 +7,7 @@ DEFAULTS = dict(
     volume=70,            # start volume (0-130)
     autoplay=True,        # when the queue runs out, continue with the last track's radio
     radio_batch=10,       # tracks added per radio top-up
+    autoplay_from="song", # what autoplay goes on with: "song" (the last song's radio) or "likes" (signed in: your likes)
     sponsorblock=True,    # skip non-music parts of music videos (SponsorBlock "music_offtopic")
     notification=True,    # Android media notification with lock screen controls (needs Termux:API)
     wake_lock=True,       # hold a Termux wake lock while playing, so the screen-off CPU sleep can't stall audio
