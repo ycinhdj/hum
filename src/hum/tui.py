@@ -85,7 +85,12 @@ class Tabs(Static):
         for badge, numbers, gap in ((True, True, 1), (True, False, 1), (False, False, 1), (False, False, 0)):
             if (5 if badge else 0) + sum(map(len, full)) + n * (2 + (2 if numbers else 0) + gap) <= width:
                 return badge, numbers, gap, full
-        return False, False, 0, [SHORT.get(k, label) for k, label in TABS]
+        labels = list(full)                                # then the longest labels shortened, only as many as needed
+        for i in sorted(range(n), key=lambda i: -len(full[i])):
+            if sum(map(len, labels)) + n * 2 <= width:
+                break
+            labels[i] = SHORT.get(TABS[i][0], labels[i])
+        return False, False, 0, labels
 
     def render_tabs(self, current):
         acc = rgb(self.app.accent)
@@ -741,6 +746,7 @@ class HumApp(App):
             return
         self.show("browse")
         self.open_view(v)
+        self.query_one("#library-head", Static).update(Text("your library · enter open · a add · n next · u refresh", "grey50"))
 
     def on_key(self, ev: events.Key):
         f = self.focused
@@ -906,6 +912,8 @@ class HumApp(App):
     def library_selected(self, ev):
         it = self.lib_rows[ev.option_index]
         if it:
+            if it.get("type") not in ("video", "likes-radio"):   # (it opens in the search tab, once loaded)
+                self.query_one("#library-head", Static).update(Text(f"opening {it.get('title')}…", "grey50"))
             self.activate(it)
 
     # ------------------------------------------------------------------ saved
@@ -1063,6 +1071,9 @@ class HumApp(App):
 
     @work(group="radio", exclusive=True)                    # (a newer r replaces one still looking)
     async def action_radio(self):
+        if self.focused and self.focused.id == "library-list" and (self.current_item() or {}).get("type") == "likes-radio":
+            self.activate(self.current_item())
+            return
         it = self.current_item() if self.focused and self.focused.id in ("results", "history-list") else None
         if it and it.get("type") != "video":
             it = None

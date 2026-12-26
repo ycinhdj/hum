@@ -63,7 +63,7 @@ YouTube music in your terminal. Made on Termux, and it runs on any Linux box wit
   stops that). hum asks for no password: it keeps only the session cookies, in `~/.local/state/hum/account.json`
   (readable by you alone), renews them quietly when YouTube stops taking them, and `hum logout` deletes them.
 - **Radio from your likes** (signed in): `hum radio likes`, or its row at the top of the library, plays your liked
-  songs mixed with songs like them. `hum autoplay likes` (or `R` twice in the TUI) keeps any queue going that way
+  songs mixed with songs like them. `hum autoplay likes` (or `R` in the TUI, until it says "your likes") keeps any queue going that way
   when it runs out; `autoplay_from = "likes"` makes that the default.
 - **SponsorBlock**: skips the non-music parts of music videos (intros, talking). The lookup sends only a 4-character
   hash prefix, never the video id.

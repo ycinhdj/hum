@@ -757,6 +757,12 @@ def test_likes_mix():
 def test_library_tab_fits():
     from hum.tui import TABS, Tabs
     assert ("library", "library") in TABS
-    for w in (49, 50, 58):
+    for w in (49, 50, 58, 64):
         badge, numbers, gap, labels = Tabs().layout_for(w)
         assert sum(map(len, labels)) + len(TABS) * (2 + gap) <= w, w
+
+
+def test_tab_labels_shorten_only_as_needed():
+    from hum.tui import Tabs
+    assert Tabs().layout_for(58)[3] == ["search", "queue", "now", "lyrics", "past", "chap", "saved", "library"]
+    assert Tabs().layout_for(49)[3][0] == "find"

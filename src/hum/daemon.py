@@ -592,9 +592,9 @@ class Daemon:
             return
         if not items:
             return
-        await self.c.command("set_property", "user-data/hum/radio-from", "likes")
+        await mpv.aenqueue(self.c, items, "replace")         # (first: a top-up set off by the switch below sees
+        await self.c.command("set_property", "user-data/hum/radio-from", "likes")   # the new queue, not the old one)
         await self.c.command("set_property", "user-data/hum/autoplay", True)
-        await mpv.aenqueue(self.c, items, "replace")
         await self.c.command("set_property", "pause", False)
         await self.c.command("show-text", f"radio from your likes: {len(items)} songs")
 
