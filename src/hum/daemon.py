@@ -34,6 +34,7 @@ class Daemon:
     def __init__(self):
         self.cfg = config.load()
         self.c: mpv.AsyncClient | None = None
+        self.tasks = set()
         self.vid = None
         self.paused = True
         self.skips = {}
@@ -160,6 +161,8 @@ class Daemon:
 
     def spawn(self, coro):
         t = asyncio.ensure_future(coro)
+        self.tasks.add(t)                                  # the loop keeps only weak references: a job nobody holds
+        t.add_done_callback(self.tasks.discard)            # can be swept away half-done
         t.add_done_callback(_report)
 
     # -------------------------------------------------------------- events

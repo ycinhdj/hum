@@ -189,6 +189,7 @@ class AsyncClient:
             for f in self.pending.values():
                 if not f.done():
                     f.set_exception(MpvError("mpv went away"))
+                    f.exception()                          # (marked seen: a caller that stopped waiting logs no warning)
             self.pending.clear()
             self.closed.set()
 
@@ -199,9 +200,14 @@ class AsyncClient:
         self.rid += 1
         import asyncio
         fut = asyncio.get_running_loop().create_future()
-        self.pending[self.rid] = fut
-        self.writer.write(_wire(c, self.rid))
-        await self.writer.drain()
+        rid = self.rid
+        self.pending[rid] = fut
+        try:
+            self.writer.write(_wire(c, rid))
+            await self.writer.drain()
+        except OSError:                                    # mpv quit under us: the same answer as any other call
+            self.pending.pop(rid, None)
+            raise MpvError("mpv went away") from None
         return await fut
 
     async def get(self, prop, default=None):

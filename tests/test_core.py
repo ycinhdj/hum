@@ -693,3 +693,41 @@ def test_account_cookies(tmp_path, monkeypatch):
     from ytmusicapi.auth.types import AuthType
     assert determine_auth_type(h) == AuthType.BROWSER            # ytmusicapi signs these itself
     assert account.logout() and not account.signed_in() and not account.logout()
+
+
+def test_mpv_hangup_is_quiet():
+    """mpv dropping the socket mid-command: every caller gets MpvError, and asyncio logs nothing."""
+    import asyncio
+    import gc
+    import tempfile
+
+    async def go():
+        p = os.path.join(tempfile.mkdtemp(), "s")
+
+        async def srv(r, w):
+            try:
+                await r.readline()
+            finally:
+                w.transport.abort()
+
+        server = await asyncio.start_unix_server(srv, p, limit=1 << 20)
+        seen, errs = [], set()
+        asyncio.get_running_loop().set_exception_handler(lambda loop, ctx: seen.append(ctx["message"]))
+        c = await mpv.AsyncClient(p).connect()
+
+        async def call():
+            try:
+                await c.command("get_property", "x" * 100000)
+            except Exception as e:
+                errs.add(type(e))
+
+        for _ in range(20):
+            await asyncio.gather(*(call() for _ in range(10)))
+        gc.collect()
+        await asyncio.sleep(0.1)
+        server.close()
+        return errs, seen
+
+    errs, seen = asyncio.run(go())
+    assert errs == {mpv.MpvError}
+    assert seen == []
