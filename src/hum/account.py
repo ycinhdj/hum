@@ -195,13 +195,12 @@ def renew(wait=40):
     if src == "app":                                       # the hum app looks again, in the background (its service:
         from . import control                              # Android lets no screen open from there)
         before = a.get("at")
-        if control.running():
-            from . import mpv
-            try:
-                mpv.Client(paths.socket()).command("script-message", "hum-renew-login")
-            except Exception:
-                return False
-        elif not control.wake_companion(extra=("--es", "login", "renew")):
+        if not control.running():                          # (it hands them to the daemon: none, nobody to take them)
+            return False
+        from . import mpv
+        try:
+            mpv.Client(paths.socket()).command("script-message", "hum-renew-login")
+        except Exception:
             return False
         end = time.time() + wait
         while time.time() < end:

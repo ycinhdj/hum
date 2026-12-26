@@ -304,6 +304,15 @@ def rate(vid, how):
     account.call(lambda m: m.rate_song(vid, st))
 
 
+def add_history(vid):
+    """Tell YouTube Music this song was played, as its own app does (it then counts for your history, Listen again
+    and recommendations)."""
+    from . import account
+    r = account.call(lambda m: m.add_history_item(m.get_song(vid)))
+    if getattr(r, "status_code", 204) >= 300:
+        raise RuntimeError(f"YouTube Music said {r.status_code}")
+
+
 def playlist(id):
     from . import account
     if id == "LM" or account.signed_in():                 # (yours, private ones too, and your likes: signed in)

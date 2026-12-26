@@ -22,6 +22,7 @@ DEFAULTS = dict(
     chapter_skip=True,    # in a video with chapters, ⏭ / ⏮ go chapter by chapter (⏭ twice quickly: the next video)
     js_runtime="",        # yt-dlp's JavaScript engine: "node", "deno", "bun" or "quickjs"; empty: the first one installed
     offline=True,         # play a song from the download folder, when it is saved there, instead of streaming it
+    yt_history=True,      # signed in: a song played 30 s (half of a shorter one) goes in your YouTube Music history
 )
 
 

@@ -54,6 +54,13 @@ YouTube music in your terminal. Made on Termux, and it runs on any Linux box wit
   `offline = false` to always stream. The TUI's **saved** tab (`7`) and the widget's **SAVED** list show it all: a
   saved song plays your saved songs from there (an offline playlist), a saved chapter plays its mix from there, and
   in the TUI `x` twice deletes one. Their lyrics come from the files too, so they show with no connection.
+- **Your YouTube Music account** (optional): `hum login` signs in. On the phone, the hum app opens Google's own
+  sign-in page; on a computer, hum takes the session from your browser (`hum login firefox`, or `chrome`, `brave`…;
+  `hum login paste` takes copied request headers). Then the TUI's home is your own, `hum liked`, `hum playlists`
+  and `hum home` list yours, `l` in the TUI (or `hum like`, `hum dislike`, `hum unlike`) rates the song, and what you
+  play (30 s or more) goes in your YouTube Music history, so its recommendations learn from it (`yt_history = false`
+  stops that). hum asks for no password: it keeps only the session cookies, in `~/.local/state/hum/account.json`
+  (readable by you alone), renews them quietly when YouTube stops taking them, and `hum logout` deletes them.
 - **SponsorBlock**: skips the non-music parts of music videos (intros, talking). The lookup sends only a 4-character
   hash prefix, never the video id.
 - **Keeps playing** when you close it: playback lives in a background mpv. Quit and reopen, or drive it from the shell.
@@ -191,6 +198,7 @@ even_volume = false    # level loud and quiet songs (V in the TUI switches it, a
 widget_lyrics = true   # the line being sung, on the widget
 auto_save = 3          # save a song for offline once you've played it this many times (0: never)
 audio_format = "m4a"   # saved songs: m4a (AAC, plays on watches and cars) or best (usually Opus)
+yt_history = true      # signed in: songs you play go in your YouTube Music history
 ```
 
 ## How it works

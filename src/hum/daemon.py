@@ -18,6 +18,7 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -105,6 +106,8 @@ class Daemon:
             self.resolver, ytdl = None, None
         proc = await asyncio.create_subprocess_exec(*mpv_args(sock, ytdl), stdin=subprocess.DEVNULL,
                                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for sig in (signal.SIGTERM, signal.SIGHUP):          # a plain kill: mpv goes too, and the cleanup runs
+            asyncio.get_running_loop().add_signal_handler(sig, lambda: proc.returncode is None and proc.terminate())
         if not await asyncio.to_thread(mpv.wait_socket, sock, 15):
             proc.kill()
             raise SystemExit("hum: mpv did not start (see mpv.log)")
@@ -371,6 +374,19 @@ class Daemon:
             if p["last"] is not None and 0 < t - p["last"] < 2 * sp + 0.5:
                 p["secs"] += (t - p["last"]) / sp
             p["last"] = t
+            if not p.get("told") and p["secs"] >= min(30, (p["dur"] or 60) / 2):
+                p["told"] = True                           # (once a play: a replay is a new play)
+                self.spawn(self.tell_history(p["id"]))
+
+    async def tell_history(self, vid):
+        """A real listen: it goes in the account's YouTube Music history too (when signed in, and wanted)."""
+        from . import account
+        if not self.cfg.get("yt_history") or not account.signed_in():
+            return
+        try:
+            await asyncio.to_thread(yt.add_history, vid)
+        except Exception as e:
+            print(f"hum daemon: YouTube Music history: {e}", flush=True)
 
     async def settle(self):
         """Paused: count the part since the clock's last look (up to a second, else lost at every pause)."""

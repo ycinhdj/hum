@@ -365,7 +365,9 @@ def _main(argv=None):
         if not account.signed_in():
             raise SystemExit("hum: not signed in: run  hum login")
         if arg.strip():
-            vid = yt.vid_of(arg) or _items(arg)[0]["id"]
+            a = arg.strip()                                # a link, a bare video id (mixed letters: not a word), or a search
+            bare = re.fullmatch(r"[A-Za-z0-9_-]{11}", a) and not a.isalpha()
+            vid = yt.vid_of(a) or (a if bare else _items(a)[0]["id"])
         else:
             vid = yt.vid_of(_client().get("path") or "") if control.running() else None
             if not vid:
