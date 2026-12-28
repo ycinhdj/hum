@@ -167,7 +167,7 @@ public class HumService extends Service {
             @Override public void onStop() { send("{\"cmd\":\"pause\"}"); }
             @Override public void onSeekTo(long ms) { send("{\"cmd\":\"seek\",\"t\":" + (ms / 1000.0) + "}"); }
             @Override public void onCustomAction(String action, android.os.Bundle extras) {   // the card's ∞ and ⟲
-                if ("autoplay".equals(action) || "loop".equals(action)) send("{\"cmd\":\"" + action + "\"}");
+                if ("autoplay".equals(action) || "loop".equals(action) || "like".equals(action)) send("{\"cmd\":\"" + action + "\"}");
             }
         });
         Intent open = getPackageManager().getLaunchIntentForPackage("com.termux");
@@ -202,6 +202,7 @@ public class HumService extends Service {
         else if ("prev".equals(a)) send("{\"cmd\":\"prev\"}");
         else if ("autoplay".equals(a)) send("{\"cmd\":\"autoplay\"}");
         else if ("loop".equals(a)) send("{\"cmd\":\"loop\"}");
+        else if ("like".equals(a)) send("{\"cmd\":\"like\"}");
         else if (("play-index".equals(a) || "row".equals(a)) && intent.getIntExtra("i", -1) >= 0) {   // a widget list row
             String kind = intent.getStringExtra("kind");
             int i = intent.getIntExtra("i", -1);
@@ -209,6 +210,12 @@ public class HumService extends Service {
             String also = vid != null && vid.matches("[A-Za-z0-9_-]{11}") ? ",\"vid\":\"" + vid + "\"" : "";
             if ("download-chapter".equals(kind)) send("{\"cmd\":\"download\",\"kind\":\"chapter\",\"i\":" + i + "}");
             else if ("play-saved".equals(kind)) send("{\"cmd\":\"play-saved\",\"i\":" + i + also + "}");
+            else if ("play-yours".equals(kind)) {                  // YOURS: a playlist, an album, the radio from your likes
+                try {
+                    send(new JSONObject().put("cmd", "play-yours").put("type", intent.getStringExtra("type")).put("id", intent.getStringExtra("id")).toString());
+                } catch (Exception ignored) {
+                }
+            }
             else {
                 if (kind == null || !(kind.equals("chapter") || kind.equals("loop-chapter"))) kind = "play-index";
                 send("{\"cmd\":\"" + kind + "\",\"i\":" + i + ("play-index".equals(kind) ? also : "") + "}");
@@ -230,7 +237,7 @@ public class HumService extends Service {
             // the notification's ⤓ (the chapter playing), or the widget's ring of a chapter under way (its i)
             int i = intent.getIntExtra("i", -1) >= 0 ? intent.getIntExtra("i", -1) : chapterNow;
             send("{\"cmd\":\"download\",\"kind\":\"chapter\",\"i\":" + i + "}");
-        } else if ("list-queue".equals(a) || "list-chapters".equals(a) || "list-saved".equals(a)) {                          // the widget's list tabs
+        } else if ("list-queue".equals(a) || "list-chapters".equals(a) || "list-saved".equals(a) || "list-yours".equals(a)) {                          // the widget's list tabs
             Prefs.setList(this, a.substring(5));
             flush();
             Widget.updateAll(this);
@@ -404,9 +411,11 @@ public class HumService extends Service {
         widget(j, newVid);
         boolean auto = j.optBoolean("autoplay");
         String lm = Widget.loopMode(j);
+        liked = j.optBoolean("liked");
+        account = j.optBoolean("account");
         // the session's position runs on by itself: tell it again only when something else changed, or it jumped
         long now = SystemClock.elapsedRealtime(), expect = playPos + (playing ? now - playAt : 0);
-        String ps = vid + playing + auto + lm;
+        String ps = vid + playing + auto + lm + liked + account;
         if (ps.equals(playSig) && Math.abs(pos - expect) < (playing ? 1500 : 200)) {   // paused: any seek counts
             notifyCard();
         } else {
@@ -431,8 +440,13 @@ public class HumService extends Service {
         nm.notify(NOTE, build());
     }
 
+    boolean liked, account;                                // the song playing is liked; signed in to YouTube Music
+
     void playbackState(boolean auto, String lm, long pos) {
-        session.setPlaybackState(new PlaybackState.Builder()
+        PlaybackState.Builder pb = new PlaybackState.Builder();
+        if (account) pb.addCustomAction(new PlaybackState.CustomAction.Builder("like",   // ♥ first: the card shows the
+                liked ? "Liked: take the like back" : "Like", liked ? R.drawable.w_heart : R.drawable.w_heart_off).build());   // first ones
+        session.setPlaybackState(pb
                 .addCustomAction(new PlaybackState.CustomAction.Builder("autoplay",
                         auto ? "Radio autoplay: on" : "Radio autoplay: off", auto ? R.drawable.w_auto : R.drawable.w_auto_off).build())
                 .addCustomAction(new PlaybackState.CustomAction.Builder("loop",
@@ -666,12 +680,15 @@ public class HumService extends Service {
                 .append('⤓').append(j.optString("dl_label")).append(j.optBoolean("saved")).append(j.optJSONArray("saved_ch")).append(j.optBoolean("offline")).append(j.optJSONArray("batch")).append(j.optInt("to_save")).append(j.optString("sleep")).append('§').append(j.optInt("chapter", -1)).append('/').append(j.optJSONArray("chapters") == null ? 0 : j.optJSONArray("chapters").length());
         if (q != null) for (int k = 0; k < q.length(); k++) sig.append(q.optJSONObject(k).optString("vid"));
         JSONArray lib = j.optJSONArray("library");
+        sig.append('♥').append(j.optBoolean("liked")).append(j.optBoolean("account"));
+        JSONArray yr = j.optJSONArray("yours");
+        if (yr != null) for (int k = 0; k < yr.length(); k++) sig.append(yr.optJSONObject(k).optString("id"));
         sig.append('♫');
         if (lib != null) for (int k = 0; k < lib.length(); k++) sig.append(lib.optJSONObject(k).optString("vid"));
         boolean changed = !sig.toString().equals(widgetSig) || jumped;
         boolean newTrack = !widgetSig.startsWith(forVid) || widgetSig.isEmpty();
         widgetSig = sig.toString();
-        fetchThumbs(q, lib);
+        fetchThumbs(q, lib, j.optJSONArray("yours"));
         if (newTrack && !forVid.isEmpty()) {               // give the new cover a moment to arrive
             main.removeCallbacks(widgetNow);
             main.postDelayed(widgetNow, 2500);
@@ -683,11 +700,17 @@ public class HumService extends Service {
 
     /** Small rounded covers for the widget's up-next list, cached as files; stale ones are dropped. One worker, in
      *  order; nothing at all without a widget on the home screen. */
-    void fetchThumbs(JSONArray q, JSONArray lib) {
-        if (q == null && lib == null || !Widget.showsLyrics(this)) return;   // (only the full widget has the lists)
-        final Set<String> want = new HashSet<>();
-        if (q != null) for (int k = 1; k < q.length() && k <= Widget.QUEUE_MAX; k++) want.add(q.optJSONObject(k).optString("vid"));
-        if (lib != null) for (int k = 0; k < lib.length() && k < Widget.SAVED_MAX; k++) want.add(lib.optJSONObject(k).optString("vid"));
+    void fetchThumbs(JSONArray q, JSONArray lib, JSONArray yours) {
+        if (q == null && lib == null && yours == null || !Widget.showsLyrics(this)) return;   // (only the full widget has the lists)
+        final java.util.Map<String, String> urls = new java.util.HashMap<>();   // file key -> where its picture is
+        if (q != null) for (int k = 1; k < q.length() && k <= Widget.QUEUE_MAX; k++) urls.put(q.optJSONObject(k).optString("vid"), "");
+        if (lib != null) for (int k = 0; k < lib.length() && k < Widget.SAVED_MAX; k++) urls.put(lib.optJSONObject(k).optString("vid"), "");
+        if (yours != null) for (int k = 0; k < yours.length() && k < Widget.YOURS_MAX; k++) {
+            JSONObject t = yours.optJSONObject(k);
+            String u = t == null ? "" : t.optString("thumb", "");
+            if (u.startsWith("https://")) urls.put(Widget.thumbKey(t), u);
+        }
+        final Set<String> want = new HashSet<>(urls.keySet());
         if (want.equals(thumbsWanted) && SystemClock.elapsedRealtime() < thumbsRetry) return;   // done, or on its way
         thumbsWanted = want;
         thumbsRetry = Long.MAX_VALUE;                      // (on its way: the same lists again wait for it)
@@ -699,7 +722,8 @@ public class HumService extends Service {
                 File f = Widget.file(this, "t_" + v + ".png");
                 if (v.isEmpty() || f.exists()) continue;
                 try {
-                    HttpURLConnection c = (HttpURLConnection) new URL("https://i.ytimg.com/vi/" + v + "/mqdefault.jpg").openConnection();
+                    String u = urls.get(v);
+                    HttpURLConnection c = (HttpURLConnection) new URL(u == null || u.isEmpty() ? "https://i.ytimg.com/vi/" + v + "/mqdefault.jpg" : u).openConnection();
                     c.setConnectTimeout(8000);
                     c.setReadTimeout(8000);
                     try (InputStream is = c.getInputStream()) {

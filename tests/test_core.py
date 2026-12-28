@@ -766,3 +766,42 @@ def test_tab_labels_shorten_only_as_needed():
     from hum.tui import Tabs
     assert Tabs().layout_for(58)[3] == ["search", "queue", "now", "lyrics", "past", "chap", "saved", "library"]
     assert Tabs().layout_for(49)[3][0] == "find"
+
+
+def test_widget_like_and_yours(monkeypatch):
+    """The ♥ toggles the song playing (like, then take it back); a YOURS tap plays a playlist; odd ids are refused."""
+    import asyncio
+    from hum import account, daemon
+    rated, queued = [], []
+    monkeypatch.setattr(account, "signed_in", lambda: True)
+    monkeypatch.setattr(yt, "rate", lambda v, how: rated.append((v, how)))
+    monkeypatch.setattr(yt, "playlist", lambda i: dict(playable=["AAAAAAAAAAA"], sections=[dict(items=[
+        dict(type="video", id="AAAAAAAAAAA", title="a"), dict(type="video", id="BBBBBBBBBBB", title="not playable")])]))
+
+    async def aenqueue(c, items, mode):
+        queued.append(([i["id"] for i in items], mode))
+
+    monkeypatch.setattr(daemon.mpv, "aenqueue", aenqueue)
+
+    class C:
+        async def command(self, *a):
+            pass
+
+    async def go():
+        d = daemon.Daemon()
+        d.c, d.vid = C(), "VVVVVVVVVVV"
+
+        async def nothing(*a, **k):
+            return {}
+        d.broadcast, d.meta, d.push = nothing, nothing, nothing
+        await d.like_toggle()
+        assert "VVVVVVVVVVV" in d.liked_ids
+        await d.like_toggle()
+        assert "VVVVVVVVVVV" not in d.liked_ids
+        await d.play_yours("playlist", "PLx_1")
+        await d.play_yours("playlist", "../etc")
+        await d.play_yours("artist", "UCx")
+
+    asyncio.run(go())
+    assert rated == [("VVVVVVVVVVV", "like"), ("VVVVVVVVVVV", "none")]
+    assert queued == [(["AAAAAAAAAAA"], "replace")]

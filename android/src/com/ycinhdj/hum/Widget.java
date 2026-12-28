@@ -39,7 +39,7 @@ import java.util.Map;
  */
 public class Widget extends AppWidgetProvider {
     static final String PREFS = "widget", STATE = "state";
-    static final int QUEUE_MAX = 12, CHAPTERS_MAX = 100, SAVED_MAX = 60;
+    static final int QUEUE_MAX = 12, CHAPTERS_MAX = 100, SAVED_MAX = 60, YOURS_MAX = 40;
 
     @Override
     public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
@@ -305,6 +305,7 @@ public class Widget extends AppWidgetProvider {
         else if (layout == R.layout.w_strip) { text = widthDp - 202; ts = 14; as = 12; }
         else if (layout == R.layout.w_square) { text = widthDp - 78; ts = 15; as = 12; }
         else return layout;
+        if (s.optBoolean("account") && (layout == R.layout.w_full || layout == R.layout.w_card)) text -= 36;   // the ♥
         String[] ta = names(s, layout == R.layout.w_square);
         android.util.DisplayMetrics dm = c.getResources().getDisplayMetrics();
         float room = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_DIP, text, dm);
@@ -388,6 +389,14 @@ public class Widget extends AppWidgetProvider {
             // a tap on a ring calls off what it shows: a chapter's ring up here is that chapter's, not the song's
             int dlI = mine ? d.optInt("i", -1) : -1;
             v.setOnClickPendingIntent(R.id.dl_box, dlI >= 0 ? cmdI(c, "chapter-download", dlI) : cmd(c, "download"));
+            // ♥ this song on YouTube Music (signed in only): filled, in the cover's colour, once liked
+            boolean liked = s.optBoolean("liked");
+            v.setViewVisibility(R.id.like_box, has && live && s.optBoolean("account") ? View.VISIBLE : View.GONE);
+            v.setOnClickPendingIntent(R.id.like_box, cmd(c, "like"));
+            v.setImageViewResource(R.id.like, liked ? R.drawable.w_heart : R.drawable.w_heart_off);
+            v.setInt(R.id.like, "setColorFilter", liked ? lighten(accent) : 0xFFFFFFFF);
+            v.setInt(R.id.like, "setImageAlpha", liked ? 255 : 170);
+            v.setContentDescription(R.id.like_box, liked ? "Liked: tap to take the like back" : "Like this song");
             v.setImageViewResource(R.id.dl, saved && !mine ? R.drawable.w_check : R.drawable.w_download);
             v.setInt(R.id.dl, "setColorFilter", mine || saved ? lighten(accent) : 0xFFFFFFFF);
             v.setInt(R.id.dl, "setImageAlpha", mine || saved ? 255 : 170);
@@ -431,17 +440,24 @@ public class Widget extends AppWidgetProvider {
             boolean hasCh = has && chs != null && chs.length() > 0;
             JSONArray lib = s.optJSONArray("library");
             boolean hasLib = lib != null && lib.length() > 0;
+            JSONArray yours = s.optJSONArray("yours");
+            boolean hasYours = yours != null && yours.length() > 0;
             String want = Prefs.list(c);
-            boolean showSaved = hasLib && want.equals("saved");
-            boolean showCh = !showSaved && hasCh && want.equals("chapters");
-            if (showSaved) saved(c, lib, img, v);
+            boolean showYours = hasYours && want.equals("yours");
+            boolean showSaved = !showYours && hasLib && want.equals("saved");
+            boolean showCh = !showSaved && !showYours && hasCh && want.equals("chapters");
+            if (showYours) yours(c, yours, img, v);
+            else if (showSaved) saved(c, lib, img, v);
             else if (showCh) chapters(c, s, chs, v, accent);
             else queue(c, s, img, v);
             // the list's tabs: UP NEXT | CHAPTERS (when the video has them) | SAVED (when something is); the counter
             // follows the list
-            boolean showQ = !showSaved && !showCh;
+            boolean showQ = !showSaved && !showCh && !showYours;
             v.setViewVisibility(R.id.tab_chapters, hasCh ? View.VISIBLE : View.GONE);
             v.setViewVisibility(R.id.tab_saved, hasLib ? View.VISIBLE : View.GONE);
+            v.setViewVisibility(R.id.tab_yours, hasYours ? View.VISIBLE : View.GONE);
+            v.setTextColor(R.id.tab_yours, showYours ? lighten(accent) : 0x59FFFFFF);
+            v.setOnClickPendingIntent(R.id.tab_yours, cmd(c, "list-yours"));
             int on = lighten(accent), off = 0x59FFFFFF;    // the open tab in the cover's colour: clear on any wallpaper
             v.setTextColor(R.id.tab_queue, showQ ? on : off);
             v.setTextColor(R.id.tab_chapters, showCh ? on : off);
@@ -451,7 +467,8 @@ public class Widget extends AppWidgetProvider {
             v.setOnClickPendingIntent(R.id.tab_saved, cmd(c, "list-saved"));
             if (showCh) v.setTextViewText(R.id.label, s.optInt("chapter", -1) >= 0 ? (s.optInt("chapter") + 1) + " / " + chs.length() : chs.length() + "");
             if (showSaved) v.setTextViewText(R.id.label, lib.length() + "");
-            if (hasCh || hasLib) v.setViewVisibility(R.id.upnext, View.VISIBLE);
+            if (showYours) v.setTextViewText(R.id.label, "");
+            if (hasCh || hasLib || hasYours) v.setViewVisibility(R.id.upnext, View.VISIBLE);
             // save all on Up next: save what plays from now on; while it runs, a tap stops it
             JSONArray b = s.optJSONArray("batch");
             boolean running = b != null && b.length() == 2;
@@ -572,6 +589,33 @@ public class Widget extends AppWidgetProvider {
         }
         v.setRemoteAdapter(R.id.queue, items.setViewTypeCount(2).build());
         v.setPendingIntentTemplate(R.id.queue, rowTemplate(c));
+    }
+
+    /** YOURS: your YouTube Music (signed in): the radio from your likes, liked songs, your playlists and albums.
+     *  A tap plays it. */
+    static void yours(Context c, JSONArray list, Images img, RemoteViews v) {
+        RemoteViews.RemoteCollectionItems.Builder items = new RemoteViews.RemoteCollectionItems.Builder().setHasStableIds(true);
+        for (int k = 0; k < list.length() && k < YOURS_MAX; k++) {
+            JSONObject t = list.optJSONObject(k);
+            if (t == null) continue;
+            RemoteViews row = new RemoteViews(c.getPackageName(), R.layout.w_row);
+            row.setTextViewText(R.id.row_title, t.optString("title"));
+            row.setTextViewText(R.id.row_artist, t.optString("sub"));
+            row.setTextViewText(R.id.row_time, "");
+            Bitmap th = img.thumb(thumbKey(t));
+            if (th != null) row.setImageViewBitmap(R.id.thumb, th);
+            else row.setImageViewResource(R.id.thumb, R.mipmap.ic_launcher);
+            row.setOnClickFillInIntent(R.id.row, new Intent().putExtra("kind", "play-yours").putExtra("i", k)
+                    .putExtra("type", t.optString("type")).putExtra("id", t.optString("id")));
+            items.addItem(5000 + k, row);
+        }
+        v.setRemoteAdapter(R.id.queue, items.setViewTypeCount(2).build());
+        v.setPendingIntentTemplate(R.id.queue, rowTemplate(c));
+    }
+
+    /** The thumb file of a YOURS row: by its id (a playlist's or album's cover comes from its own address). */
+    static String thumbKey(JSONObject t) {
+        return "y" + t.optString("id").replaceAll("[^A-Za-z0-9_-]", "");
     }
 
     static void queue(Context c, JSONObject s, Images img, RemoteViews v) {

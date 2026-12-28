@@ -375,6 +375,11 @@ def _main(argv=None):
             if not vid:
                 raise SystemExit("hum: nothing playing (or: hum like URL)")
         yt.rate(vid, dict(like="like", dislike="dislike", unlike="none")[cmd])
+        if control.running():                              # (the widget's ♥ follows)
+            try:
+                mpv.Client().command("script-message", "hum-liked", vid, "like" if cmd == "like" else "none")
+            except Exception:
+                pass
         print({"like": "liked", "dislike": "disliked", "unlike": "rating taken back"}[cmd])
         return
 

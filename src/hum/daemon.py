@@ -16,6 +16,7 @@ import fcntl
 import hmac
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -41,6 +42,9 @@ class Daemon:
         self.skips = {}
         self.radio_done = set()
         self.liked_cache = (0.0, [])                       # (when, your liked songs): for the radio from your likes
+        self.liked_ids = set()                             # (their ids: the ♥ on the widget and the media card)
+        self.yours = (0.0, [])                             # (when, your YouTube Music library): the widget's YOURS
+        self.account_job = None
         self.wakelock = False
         self.notify_task = None
         self.notify_line = None
@@ -575,12 +579,83 @@ class Daemon:
         from . import account
         if not account.signed_in():
             raise RuntimeError("not signed in (hum login)")
+        liked = await self.liked_songs()
+        return await asyncio.to_thread(yt.likes_mix, liked, n, avoid)
+
+    async def liked_songs(self, fresh=3600):
         when, liked = self.liked_cache
-        if not liked or time.time() - when > 3600:
-            v = await asyncio.to_thread(yt.liked)
+        if not liked or time.time() - when > fresh:
+            v = await asyncio.to_thread(yt.liked, 5000)
             liked = [i for s in v["sections"] for i in s["items"]]
             self.liked_cache = (time.time(), liked)
-        return await asyncio.to_thread(yt.likes_mix, liked, n, avoid)
+            self.liked_ids = {i["id"] for i in liked}
+        return liked
+
+    def account_soon(self):
+        """Signed in: your likes (for the ♥) and your library (for YOURS), looked up in the background, once an hour."""
+        from . import account
+        if not self.companions or not account.signed_in() or (self.account_job and not self.account_job.done()):
+            return
+        if time.time() - self.yours[0] < 3600 and time.time() - self.liked_cache[0] < 3600:
+            return
+        self.account_job = asyncio.ensure_future(self._account_soon())
+        self.account_job.add_done_callback(_report)
+
+    async def _account_soon(self):
+        try:
+            await self.liked_songs()
+            if time.time() - self.yours[0] >= 3600:
+                secs = await asyncio.to_thread(yt.library)
+                rows = [dict(type=i["type"], id=i["id"], title=i.get("title") or "", sub=i.get("sub") or "", thumb=i.get("thumb") or "")
+                        for s in secs if s["title"] in ("playlists", "albums") for i in s["items"]][:40]
+                self.yours = (time.time(), rows)
+        except Exception as e:
+            self.yours = (time.time() - 3000, self.yours[1])   # (try again in 10 minutes)
+            print("hum daemon: your YouTube Music library:", e, flush=True)
+            return
+        await self.broadcast()
+
+    async def like_toggle(self):
+        """The ♥ on the widget or the media card: like the song playing, or take the like back."""
+        from . import account
+        vid = self.vid
+        if not vid or not account.signed_in():
+            return
+        how = "none" if vid in self.liked_ids else "like"
+        try:
+            await asyncio.to_thread(yt.rate, vid, how)
+        except Exception as e:
+            print("hum daemon: like:", e, flush=True)
+            await self.push(dict(toast=f"hum: could not like it ({e})"))
+            return
+        if how == "like":
+            self.liked_ids.add(vid)
+            m = await self.meta(vid)
+            self.liked_cache = (self.liked_cache[0], [dict(type="video", id=vid, title=m.get("title"), sub=m.get("sub"),
+                                                          duration=m.get("duration"), thumb=m.get("thumb"))] + self.liked_cache[1])
+        else:
+            self.liked_ids.discard(vid)
+            self.liked_cache = (self.liked_cache[0], [i for i in self.liked_cache[1] if i["id"] != vid])
+        await self.broadcast()
+
+    async def play_yours(self, kind, id):
+        """A tap on the widget's YOURS: the radio from your likes, or a playlist or an album, from its first song."""
+        if kind == "likes-radio":
+            await self.likes_radio()
+            return
+        fn = dict(playlist=yt.playlist, album=yt.album).get(kind)
+        if not fn or not isinstance(id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{2,64}", id):
+            return
+        try:
+            v = await asyncio.to_thread(fn, id)
+        except Exception as e:
+            print(f"hum daemon: could not open {kind} {id}: {e}", flush=True)
+            return
+        ids = set(v.get("playable") or [])
+        songs = [i for s in v["sections"] for i in s["items"] if i.get("type") == "video" and (not ids or i["id"] in ids)]
+        if songs:
+            await mpv.aenqueue(self.c, songs, "replace")
+            await self.c.command("set_property", "pause", False)
 
     async def likes_radio(self):
         """`hum radio likes`, the library's "Radio from your likes": a fresh queue, and autoplay keeps it going."""
@@ -878,7 +953,14 @@ class Daemon:
         lib = await asyncio.to_thread(self.saved_songs)
         left = download.to_save(q[3], self.cfg)            # (the same playlist snapshot as the rows)
         to_save = 0 if left == [vid] else len(left)        # SAVE ALL: more than this song (its own ⤓ does that)
-        return dict(download=d, saved=saved, saved_ch=saved_ch, sleep=self.sleep_label(), even=self.even, lyric=self.lyr_line or "",
+        from . import account
+        signed = account.signed_in()
+        if signed:
+            self.account_soon()
+        return dict(account=signed, liked=signed and bool(vid) and vid in self.liked_ids,
+                    yours=([dict(type="likes-radio", id="likes-radio", title="Radio from your likes",
+                                 sub="your liked songs, and songs like them", thumb="")] + self.yours[1]) if signed and self.yours[1] else [],
+                    download=d, saved=saved, saved_ch=saved_ch, sleep=self.sleep_label(), even=self.even, lyric=self.lyr_line or "",
                     library=[dict(i=k, vid=e["vid"], title=e["title"], artist=e["artist"], duration=e["duration"])
                              for k, e in enumerate(lib[:60])], offline=isinstance(sp, str) and sp.startswith("/"), dl_label=("⤓ " + (f"{d['pct']}%" if d["stage"] == "fetching" else "saving")
                                           + (f" {d['batch'][0]}/{d['batch'][1]}" if d.get("batch") else "")
@@ -1026,6 +1108,10 @@ class Daemon:
                 await self.c.command(*c)
         elif cmd == "sleep":                               # a tap on the widget's total time: cycle the sleep timer
             await self.set_sleep(str(msg.get("arg") or "cycle"))
+        elif cmd == "like":                                # the ♥ on the widget or the media card
+            self.spawn(self.like_toggle())
+        elif cmd == "play-yours":                          # a tap on the widget's YOURS list
+            self.spawn(self.play_yours(msg.get("type"), msg.get("id")))
         elif cmd == "play-saved" and isinstance(msg.get("i"), int):   # a tap on the widget's SAVED list
             await self.play_saved(msg["i"], msg.get("vid"))
         elif cmd == "play-index" and isinstance(msg.get("i"), int):   # a tap on the widget's queue
@@ -1106,6 +1192,9 @@ class Daemon:
             self.spawn(self.radio_fill(arg))
         elif name == "hum-likes-radio":                    # hum radio likes, the library's radio from your likes
             self.spawn(self.likes_radio())
+        elif name == "hum-liked" and arg and len(a) > 2:   # hum like / unlike, the TUI's l: the ♥ follows at once
+            (self.liked_ids.add if a[2] == "like" else self.liked_ids.discard)(arg)
+            self.spawn(self.broadcast())
         elif name == "hum-skip" and arg:                   # the TUI's . and , (the CLI's next / prev)
             self.spawn(self.skip(1 if arg == "next" else -1, by_chapter=a[2:3] != ["track"]))
         elif name == "hum-sleep":                          # the TUI's z (cycle), the CLI's hum sleep MIN|song|off

@@ -1031,6 +1031,7 @@ class HumApp(App):
         try:
             await asyncio.to_thread(yt.rate, vid, "like")
             self.notify("♥ liked on YouTube Music", timeout=2)
+            self.cmd("script-message", "hum-liked", vid, "like")   # (the widget's ♥ lights up)
         except Exception as e:
             self.notify(f"could not like it: {e}", severity="error", timeout=4)
 
