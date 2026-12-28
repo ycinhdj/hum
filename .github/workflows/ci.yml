@@ -73,7 +73,9 @@ jobs:
           - { arch: x86_64, runner: ubuntu-latest }
           - { arch: i686, runner: ubuntu-latest }
           - { arch: aarch64, runner: ubuntu-24.04-arm }
-          - { arch: arm, runner: ubuntu-24.04-arm, qemu: true }
+          # arm on an x86 runner, all emulated: some of GitHub's arm runners have no 32-bit arm (AArch32) at all, and
+          # there every try freezes as the container starts ("error setting PER_LINUX32 personality")
+          - { arch: arm, runner: ubuntu-latest, qemu: true }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
